@@ -1,0 +1,40 @@
+# Sázkový skener
+
+Okenní aplikace pro Windows: vybereš den a ukáže zápasy, kde model vidí hodnotu proti kurzům
+(Premier League, Championship, Bundesliga, 2. Bundesliga, La Liga, Segunda, Liga mistrů,
+Evropská a Konferenční liga).
+
+## Poprvé (sestavení .exe)
+
+**Varianta A – na svém Windows:** nainstaluj Python 3.12, spusť `build.bat`.
+Výsledek je `dist\SazkovySkener.exe`.
+
+**Varianta B – přes GitHub:** nahraj složku do repozitáře, na záložce Actions spusť *Build exe*
+a stáhni hotové `SazkovySkener.exe`.
+
+Okno používá Microsoft Edge WebView2 (je ve Windows 11 a v novějších Windows 10).
+Kdyby chybělo, aplikace se otevře v prohlížeči.
+
+## Nastavení v aplikaci (⚙)
+
+- **Klíč The Odds API** – zdarma na the-odds-api.com, potřeba jen pro evropské poháry.
+- **Adresa aktualizací** – odkaz na `version.json` (viz níže).
+
+Nastavení a stažená data jsou ve složce `%APPDATA%\SazkovySkener`.
+
+## Aktualizace jedním kliknutím
+
+Adresa aktualizací je předvyplněná na tento repozitář (soubor `version.json` v `main`).
+
+Vydání nové verze:
+1. Uprav `app_core.py` a zvyš `APP_VERSION`.
+2. Spusť `python publish_update.py "co je nového"` (zapíše `version.json` s kontrolním součtem).
+3. `git add app_core.py version.json`, commit a push do `main`.
+4. V aplikaci klikni na **⟳ Aktualizovat → Nainstalovat**. Okno se samo přepne na novou verzi.
+
+Aplikace stáhne novou verzi jen přes https, ověří kontrolní součet, zkontroluje, že jde o platný
+program a že verze je vyšší než aktuální. Kdyby se nová verze nespustila, vrátí se k předchozí.
+Změny v `launcher.py` (okno) vyžadují nový `.exe`.
+
+Pozor: kdo ovládá adresu aktualizací, ovládá program, který se ti spouští na počítači.
+Používej jen vlastní repozitář.

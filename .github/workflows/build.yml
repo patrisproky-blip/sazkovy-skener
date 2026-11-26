@@ -1,0 +1,21 @@
+name: Build exe
+
+on:
+  workflow_dispatch:
+  push:
+    paths: ["launcher.py", "app_core.py", ".github/workflows/build.yml"]
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install pyinstaller pywebview
+      - run: pyinstaller --noconfirm --clean --onefile --windowed --name SazkovySkener launcher.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SazkovySkener
+          path: dist/SazkovySkener.exe
