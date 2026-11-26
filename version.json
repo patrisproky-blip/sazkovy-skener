@@ -1,6 +1,6 @@
 {
-  "version": "1.0.0",
+  "version": "1.1.0",
   "url": "https://raw.githubusercontent.com/patrisproky-blip/sazkovy-skener/main/app_core.py",
-  "sha256": "c32bf0673583f1233a0ad4445f93dbfba8ec9acc98c21f0a783ba7ea0546e1c1",
-  "notes": "První verze"
+  "sha256": "264d2e1f076135a3964dd9e17a0ee5465638912a3bc76ca4a28d3d2947adb0c6",
+  "notes": "Záložky soutěží, karty, rohy, další trhy, statistiky 10 zápasů a motivace"
 }

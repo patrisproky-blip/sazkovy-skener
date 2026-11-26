@@ -4,6 +4,16 @@ Okenní aplikace pro Windows: vybereš den a ukáže zápasy, kde model vidí ho
 (Premier League, Championship, Bundesliga, 2. Bundesliga, La Liga, Segunda, Liga mistrů,
 Evropská a Konferenční liga).
 
+## Co aplikace ukazuje
+
+- Zápasy jsou rozdělené do záložek podle soutěží (každá záložka ukazuje počet zápasů a tipů).
+- U každého zápasu: pravděpodobnosti výsledku, očekávané góly, žluté karty a rohy.
+- Trhy: 1X2, dvojitá šance, Over/Under 1.5/2.5/3.5, oba týmy skórují, rohy, žluté karty.
+  Kurzy zdarma jsou jen na 1X2 a Over/Under 2.5; u ostatních trhů je férový kurz a pole pro tvůj kurz s výpočtem EV.
+- U obou týmů: forma, průměr gólů za posledních 10 zápasů, čistá konta, karty, rohy a odpočinek.
+- Motivace: odhad z pozice v tabulce (boj o titul, o poháry, o záchranu, střed tabulky).
+  Je to jen orientační odhad, model nezná zranění ani rotace.
+
 ## Poprvé (sestavení .exe)
 
 **Varianta A – na svém Windows:** nainstaluj Python 3.12, spusť `build.bat`.

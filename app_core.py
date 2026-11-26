@@ -35,7 +35,7 @@ from datetime import datetime, date, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 BASE = "https://www.football-data.co.uk"
-APP_VERSION = "1.0.0"
+APP_VERSION = "1.1.0"
 DATA_DIR = os.environ.get("SAZKOVY_DATA") or os.path.dirname(os.path.abspath(__file__))
 CACHE_DIR = os.path.join(DATA_DIR, "cache")
 CONFIG_PATH = os.path.join(DATA_DIR, "config.json")
@@ -75,6 +75,18 @@ MARKET_WEIGHT = 0.30      # podíl tržní pravděpodobnosti v konečném odhadu
 MIN_GAMES = 5             # minimum zápasů týmu, aby model dával smysl
 SUSPICIOUS_EV = 0.20      # EV nad 20 % je podezřelé (model nejspíš něco neví)
 MAX_GOALS = 10
+CARD_LINES = (3.5, 4.5, 5.5)       # hranice pro Over/Under žlutých karet
+CORNER_LINES = (8.5, 9.5, 10.5)    # hranice pro Over/Under rohů
+# Zóny tabulky (orientační): first = počet míst "titul / přímý postup", mid = poslední příčka
+# evropských pohárů / baráže o postup, rel = počet sestupových (a barážových) míst, second = druhá liga
+ZONES = {
+    "E0": {"first": 1, "mid": 7, "rel": 3, "second": False},
+    "E1": {"first": 2, "mid": 6, "rel": 3, "second": True},
+    "D1": {"first": 1, "mid": 6, "rel": 3, "second": False},
+    "D2": {"first": 2, "mid": 3, "rel": 3, "second": True},
+    "SP1": {"first": 1, "mid": 7, "rel": 3, "second": False},
+    "SP2": {"first": 2, "mid": 6, "rel": 4, "second": True},
+}
 
 
 # ----------------------------------------------------------------- data ----
@@ -126,9 +138,17 @@ def season_codes(today):
     return [code(start), code(start - 1)]  # aktuální, minulá
 
 
+def _int(r, key):
+    try:
+        return int(float(r[key]))
+    except (KeyError, TypeError, ValueError):
+        return None
+
+
 def load_results(div, today):
     matches = []
-    for code in season_codes(today):
+    codes = season_codes(today)
+    for code in codes:
         rows = read_csv(fetch(f"{BASE}/mmz4281/{code}/{div}.csv"))
         for r in rows:
             d = parse_date(r.get("Date"))
@@ -138,7 +158,10 @@ def load_results(div, today):
             except (KeyError, TypeError, ValueError):
                 continue
             if d and h and a and d <= today:
-                matches.append({"date": d, "home": h, "away": a, "hg": hg, "ag": ag})
+                matches.append({"date": d, "home": h, "away": a, "hg": hg, "ag": ag,
+                                "hy": _int(r, "HY"), "ay": _int(r, "AY"),   # žluté karty
+                                "hc": _int(r, "HC"), "ac": _int(r, "AC"),   # rohy
+                                "cur": code == codes[0]})                   # aktuální sezóna
     matches.sort(key=lambda m: m["date"])
     return matches
 
@@ -160,20 +183,26 @@ def build_model(matches, today):
     acc = {}
     hist = {}
     for m in matches:
-        for team, gf, ga, home in ((m["home"], m["hg"], m["ag"], True), (m["away"], m["ag"], m["hg"], False)):
+        for team, gf, ga, home, yc, yca, co, coa in (
+                (m["home"], m["hg"], m["ag"], True, m["hy"], m["ay"], m["hc"], m["ac"]),
+                (m["away"], m["ag"], m["hg"], False, m["ay"], m["hy"], m["ac"], m["hc"])):
             t = acc.setdefault(team, {"w": 0.0, "gf": 0.0, "ga": 0.0, "n": 0})
             t["w"] += m["w"]
             t["gf"] += m["w"] * gf
             t["ga"] += m["w"] * ga
             t["n"] += 1
-            hist.setdefault(team, []).append((m["date"], gf, ga, home))
+            hist.setdefault(team, []).append({"date": m["date"], "gf": gf, "ga": ga, "home": home,
+                                              "yc": yc, "yca": yca, "cor": co, "cora": coa})
 
     att, deff, games = {}, {}, {}
     for team, t in acc.items():
         att[team] = ((t["gf"] + SHRINK_K * avg_team) / (t["w"] + SHRINK_K)) / avg_team
         deff[team] = ((t["ga"] + SHRINK_K * avg_team) / (t["w"] + SHRINK_K)) / avg_team
         games[team] = t["n"]
-    return {"avg_h": avg_h, "avg_a": avg_a, "att": att, "def": deff, "games": games, "hist": hist}
+    return {"avg_h": avg_h, "avg_a": avg_a, "att": att, "def": deff, "games": games, "hist": hist,
+            "cards": rate_model(matches, today, "hy", "ay"),
+            "corners": rate_model(matches, today, "hc", "ac"),
+            "table": build_table(matches)}
 
 
 def poisson(k, lam):
@@ -197,9 +226,121 @@ def score_matrix(lh, la):
     return [[v / s for v in row] for row in m]
 
 
+def rate_model(matches, today, fh, fa):
+    """Síla týmů pro libovolný počet (karty, rohy): kolik jich tým způsobuje a kolik jich mají soupeři proti němu."""
+    rows = [m for m in matches if m.get(fh) is not None and m.get(fa) is not None]
+    if len(rows) < 30:
+        return None
+    sw = sh = sa = 0.0
+    for m in rows:
+        w = 0.5 ** ((today - m["date"]).days / HALF_LIFE_DAYS)
+        m["_w"] = w
+        sw += w
+        sh += w * m[fh]
+        sa += w * m[fa]
+    avg_h, avg_a = sh / sw, sa / sw
+    avg_team = (avg_h + avg_a) / 2
+    if avg_team <= 0:
+        return None
+    acc = {}
+    for m in rows:
+        for team, own, opp in ((m["home"], m[fh], m[fa]), (m["away"], m[fa], m[fh])):
+            t = acc.setdefault(team, {"w": 0.0, "own": 0.0, "opp": 0.0})
+            t["w"] += m["_w"]
+            t["own"] += m["_w"] * own
+            t["opp"] += m["_w"] * opp
+    own_f = {k: ((t["own"] + SHRINK_K * avg_team) / (t["w"] + SHRINK_K)) / avg_team for k, t in acc.items()}
+    opp_f = {k: ((t["opp"] + SHRINK_K * avg_team) / (t["w"] + SHRINK_K)) / avg_team for k, t in acc.items()}
+    return {"avg_h": avg_h, "avg_a": avg_a, "for": own_f, "against": opp_f}
+
+
+def poisson_over(mean, line):
+    """P(X > line) pro Poissonovo rozdělení (line je např. 3.5)."""
+    k = int(line)
+    cdf = sum(poisson(i, mean) for i in range(k + 1))
+    return max(0.0, min(1.0, 1 - cdf))
+
+
+def count_markets(model, home, away):
+    """Trhy na žluté karty a rohy + očekávané počty. Vrací (seznam trhů, očekávané počty)."""
+    out, means = [], {}
+    for key, lines, tag, name in (("cards", CARD_LINES, "yc", "Žluté karty"),
+                                  ("corners", CORNER_LINES, "co", "Rohy")):
+        rm = model.get(key)
+        if not rm or home not in rm["for"] or away not in rm["for"]:
+            continue
+        mean = (rm["avg_h"] * rm["for"][home] * rm["against"][away]
+                + rm["avg_a"] * rm["for"][away] * rm["against"][home])
+        means[key] = mean
+        for line in lines:
+            po = poisson_over(mean, line)
+            out.append((f"{tag}_over{line}", f"{name}: Over {line}", name, po))
+            out.append((f"{tag}_under{line}", f"{name}: Under {line}", name, 1 - po))
+    return out, means
+
+
+def build_table(matches):
+    """Tabulka aktuální sezóny z odehraných zápasů."""
+    rows = {}
+    for m in matches:
+        if not m.get("cur"):
+            continue
+        for team, gf, ga in ((m["home"], m["hg"], m["ag"]), (m["away"], m["ag"], m["hg"])):
+            r = rows.setdefault(team, {"p": 0, "pts": 0, "gf": 0, "ga": 0})
+            r["p"] += 1
+            r["gf"] += gf
+            r["ga"] += ga
+            r["pts"] += 3 if gf > ga else (1 if gf == ga else 0)
+    order = sorted(rows, key=lambda k: (-rows[k]["pts"], -(rows[k]["gf"] - rows[k]["ga"]), -rows[k]["gf"], k))
+    for i, k in enumerate(order, 1):
+        rows[k]["rank"] = i
+    return {"rows": rows, "order": order}
+
+
+def motivation(table, team, div):
+    """Orientační odhad motivace z pozice v tabulce (nezná zranění, rotace ani jiné cíle klubu)."""
+    z = ZONES.get(div)
+    if not table or not z or team not in table["rows"]:
+        return None
+    rows, order = table["rows"], table["order"]
+    n = len(order)
+    r = rows[team]
+    p, g, rank = r["pts"], r["p"], r["rank"]
+    pts = lambda k: rows[order[min(max(k, 1), n) - 1]]["pts"]
+    remaining = max(2 * (n - 1) - g, 0)
+    gap_leader = pts(1) - p
+    gap_first = pts(z["first"]) - p
+    gap_europe = p - pts(z["mid"])
+    gap_safe = p - pts(n - z["rel"])
+
+    parts = [f"{rank}. místo z {n}, {p} b. po {g} zápasech"]
+    parts.append("vede tabulku" if rank == 1 else f"{gap_leader} b. za lídrem")
+    parts.append("na hranici záchrany" if gap_safe == 0
+                 else f"{abs(gap_safe)} b. {'nad' if gap_safe > 0 else 'pod'} hranicí záchrany")
+    parts.append(f"zbývá {remaining} zápasů")
+    detail = " · ".join(parts)
+
+    if g < 6:
+        return {"label": "Začátek sezóny, tabulka zatím nevypovídá", "level": None, "detail": detail}
+    thr = 6 if z["first"] == 1 else 4
+    if rank <= z["first"] + 2 and gap_first <= thr:
+        label = "Boj o přímý postup" if z["second"] else "Boj o titul"
+        return {"label": label, "level": "vysoká", "detail": detail}
+    if gap_safe <= 4 and rank >= n - z["rel"] - 2:
+        if gap_safe <= -8:
+            return {"label": "Hluboko v sestupové zóně, záchrana je daleko", "level": "střední", "detail": detail}
+        return {"label": "Boj o záchranu", "level": "vysoká", "detail": detail}
+    if z["first"] < rank <= z["mid"] + 2 and abs(gap_europe) <= 4:
+        label = "Boj o baráž o postup" if z["second"] else "Boj o evropské poháry"
+        return {"label": label, "level": "vysoká" if abs(gap_europe) <= 2 else "střední", "detail": detail}
+    if rank <= z["first"]:
+        return {"label": "Vede s náskokem, motivace udržet pozici", "level": "střední", "detail": detail}
+    return {"label": "Střed tabulky, bez velkého tlaku", "level": "nízká", "detail": detail}
+
+
 def pred_from_xg(lh, la):
     m = score_matrix(lh, la)
-    p = {"home": 0.0, "draw": 0.0, "away": 0.0, "over25": 0.0, "btts_yes": 0.0}
+    p = dict.fromkeys(("home", "draw", "away", "over15", "over25", "over35", "btts_yes"), 0.0)
     for i, row in enumerate(m):
         for j, v in enumerate(row):
             if i > j:
@@ -208,13 +349,22 @@ def pred_from_xg(lh, la):
                 p["draw"] += v
             else:
                 p["away"] += v
-            if i + j >= 3:
+            t = i + j
+            if t >= 2:
+                p["over15"] += v
+            if t >= 3:
                 p["over25"] += v
+            if t >= 4:
+                p["over35"] += v
             if i > 0 and j > 0:
                 p["btts_yes"] += v
-    p["under25"] = 1 - p["over25"]
+    for line in ("15", "25", "35"):
+        p["under" + line] = 1 - p["over" + line]
     p["btts_no"] = 1 - p["btts_yes"]
-    return {"xg": (lh, la), "p": p}
+    p["dc1x"] = p["home"] + p["draw"]
+    p["dcx2"] = p["draw"] + p["away"]
+    p["dc12"] = p["home"] + p["away"]
+    return {"xg": (lh, la), "p": p, "extra": [], "counts": {}}
 
 
 def predict(model, home, away):
@@ -224,24 +374,40 @@ def predict(model, home, away):
         return None
     lh = model["avg_h"] * model["att"][home] * model["def"][away]
     la = model["avg_a"] * model["att"][away] * model["def"][home]
-    return pred_from_xg(lh, la)
+    pred = pred_from_xg(lh, la)
+    pred["extra"], pred["counts"] = count_markets(model, home, away)
+    return pred
 
 
-def team_stats(model, team):
+def _avg(vals):
+    vals = [v for v in vals if v is not None]
+    return round(sum(vals) / len(vals), 2) if vals else None
+
+
+def team_stats(model, team, target=None):
     h = model["hist"].get(team, [])
     last5, last10 = h[-5:], h[-10:]
     form = ""
-    for _, gf, ga, _home in last5:
-        form += "V" if gf > ga else ("R" if gf == ga else "P")
+    for x in last5:
+        form += "V" if x["gf"] > x["ga"] else ("R" if x["gf"] == x["ga"] else "P")
     n10 = max(len(last10), 1)
+    pct = lambda cond: round(sum(1 for x in last10 if cond(x)) / n10, 2)
     return {
         "form": form,
-        "points5": sum(3 if gf > ga else (1 if gf == ga else 0) for _, gf, ga, _ in last5),
-        "gf10": round(sum(x[1] for x in last10) / n10, 2),
-        "ga10": round(sum(x[2] for x in last10) / n10, 2),
-        "over25_10": round(sum(1 for x in last10 if x[1] + x[2] >= 3) / n10, 2),
-        "btts10": round(sum(1 for x in last10 if x[1] > 0 and x[2] > 0) / n10, 2),
+        "points5": sum(3 if x["gf"] > x["ga"] else (1 if x["gf"] == x["ga"] else 0) for x in last5),
+        "gf10": _avg([x["gf"] for x in last10]),
+        "ga10": _avg([x["ga"] for x in last10]),
+        "cs10": pct(lambda x: x["ga"] == 0),
+        "fts10": pct(lambda x: x["gf"] == 0),
+        "over25_10": pct(lambda x: x["gf"] + x["ga"] >= 3),
+        "btts10": pct(lambda x: x["gf"] > 0 and x["ga"] > 0),
+        "yc10": _avg([x["yc"] for x in last10]),
+        "yca10": _avg([x["yca"] for x in last10]),
+        "cor10": _avg([x["cor"] for x in last10]),
+        "cora10": _avg([x["cora"] for x in last10]),
+        "rest_days": (target - h[-1]["date"]).days if (h and target) else None,
         "games": len(h),
+        "n10": len(last10),
     }
 
 
@@ -276,19 +442,26 @@ def fair_probs(odds):
     return {k: v / s for k, v in inv.items()}
 
 
-LABELS = {
-    "home": "Výhra domácích (1)",
-    "draw": "Remíza (X)",
-    "away": "Výhra hostů (2)",
-    "over25": "Over 2.5 gólu",
-    "under25": "Under 2.5 gólu",
-    "btts_yes": "Oba týmy skórují",
-    "btts_no": "Aspoň jeden neskóruje",
-}
+MARKETS = [  # (klíč, popis, skupina)
+    ("home", "Výhra domácích (1)", "Výsledek"),
+    ("draw", "Remíza (X)", "Výsledek"),
+    ("away", "Výhra hostů (2)", "Výsledek"),
+    ("dc1x", "Domácí neprohrají (1X)", "Výsledek"),
+    ("dcx2", "Hosté neprohrají (X2)", "Výsledek"),
+    ("dc12", "Nebude remíza (12)", "Výsledek"),
+    ("over15", "Over 1.5 gólu", "Góly"),
+    ("under15", "Under 1.5 gólu", "Góly"),
+    ("over25", "Over 2.5 gólu", "Góly"),
+    ("under25", "Under 2.5 gólu", "Góly"),
+    ("over35", "Over 3.5 gólu", "Góly"),
+    ("under35", "Under 3.5 gólu", "Góly"),
+    ("btts_yes", "Oba týmy skórují", "Góly"),
+    ("btts_no", "Aspoň jeden neskóruje", "Góly"),
+]
+LABELS = {k: label for k, label, _ in MARKETS}
 
 
 def evaluate(pred, row, mw=MARKET_WEIGHT):
-    p = pred["p"]
     odds = {}
     o1 = get_1x2(row)
     ou = get_ou(row)
@@ -303,14 +476,16 @@ def evaluate(pred, row, mw=MARKET_WEIGHT):
     if ou:
         fair.update(fair_probs(ou))
 
+    items = [(k, label, group, pred["p"][k]) for k, label, group in MARKETS] + list(pred.get("extra", []))
     markets = []
-    for key in ("home", "draw", "away", "over25", "under25", "btts_yes", "btts_no"):
-        item = {"key": key, "label": LABELS[key], "model": round(p[key], 4), "odds": None,
-                "market": None, "ev": None, "stake": None, "suspicious": False}
+    for key, label, group, prob in items:
+        item = {"key": key, "label": label, "group": group, "model": round(prob, 4), "odds": None,
+                "market": None, "ev": None, "stake": None, "suspicious": False,
+                "fair": round(1 / prob, 2) if prob > 0.001 else None}
         if key in odds:
-            used = p[key]
+            used = prob
             if key in fair:
-                used = (1 - mw) * p[key] + mw * fair[key]
+                used = (1 - mw) * prob + mw * fair[key]
             o = odds[key]
             ev = used * o - 1
             kelly = max(0.0, ev / (o - 1))
@@ -324,7 +499,6 @@ def evaluate(pred, row, mw=MARKET_WEIGHT):
             })
         markets.append(item)
     return markets
-
 
 
 # ------------------------------------------------------- evropské poháry ----
@@ -455,8 +629,9 @@ def market_only(row):
         fair.update(fair_probs(o1))
     if ou:
         fair.update(fair_probs(ou))
-    return [{"key": k, "label": LABELS[k], "model": round(fair[k], 4), "odds": round(odds[k], 2),
-             "market": round(fair[k], 4), "ev": None, "stake": None, "suspicious": False}
+    return [{"key": k, "label": LABELS[k], "group": "Výsledek" if k in ("home", "draw", "away") else "Góly",
+             "model": round(fair[k], 4), "odds": round(odds[k], 2), "market": round(fair[k], 4),
+             "fair": round(1 / fair[k], 2), "ev": None, "stake": None, "suspicious": False}
             for k in ("home", "draw", "away", "over25", "under25") if k in odds]
 
 
@@ -495,8 +670,8 @@ def cup_matches(target, today):
                 pred = predict_elo(eh[1], ea[1])
                 markets = []
                 for x in evaluate(pred, row, CUP_MARKET_WEIGHT):
-                    # Elo model nezná počet gólů -> u gólových trhů nehledáme value, jen ukážeme trh
-                    if x["key"] in ("btts_yes", "btts_no"):
+                    # Elo model nezná počet gólů ani karty -> u pohárů jen výsledek a Over/Under 2.5 z trhu
+                    if x["key"] not in ("home", "draw", "away", "over25", "under25"):
                         continue
                     if x["key"] in ("over25", "under25"):
                         if x["market"] is None:
@@ -565,7 +740,10 @@ def tips_for(target):
                 "xg": [round(pred["xg"][0], 2), round(pred["xg"][1], 2)],
                 "markets": evaluate(pred, r),
                 "has_odds": bool(get_1x2(r) or get_ou(r)),
-                "stats": {"home": team_stats(model, home), "away": team_stats(model, away)},
+                "counts": {k: round(v, 1) for k, v in pred.get("counts", {}).items()},
+                "stats": {"home": team_stats(model, home, target), "away": team_stats(model, away, target)},
+                "motivation": {"home": motivation(model.get("table"), home, div),
+                               "away": motivation(model.get("table"), away, div)},
             })
 
     cup_out, cup_skipped, cup_notes = cup_matches(target, today)
@@ -574,7 +752,9 @@ def tips_for(target):
     notes += cup_notes
 
     out.sort(key=lambda m: m["time"])
-    res = {"matches": out, "skipped": skipped, "date": target.isoformat(), "notes": notes}
+    order = list(LEAGUES.values()) + list(CUPS.values())
+    res = {"matches": out, "skipped": skipped, "date": target.isoformat(), "notes": notes,
+           "competitions": [c for c in order if any(m["league"] == c for m in out)]}
     if not out:
         res["message"] = "Pro tento den nejsou ve zdrojích žádné zápasy z podporovaných soutěží."
         res["available_dates"] = [d.isoformat() for d in avail if d >= today][:14]
@@ -698,7 +878,7 @@ HTML = r"""<!doctype html>
   :root{--bg:#0f1419;--card:#18202a;--line:#263241;--txt:#e6edf3;--mut:#8b9bb0;--ok:#2ecc71;--warn:#f5a623;--bad:#e5534b;--acc:#4c9aff}
   *{box-sizing:border-box}
   body{margin:0;background:var(--bg);color:var(--txt);font:15px/1.45 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
-  .wrap{max-width:900px;margin:0 auto;padding:16px}
+  .wrap{max-width:980px;margin:0 auto;padding:16px}
   h1{font-size:22px;margin:4px 0 2px}
   .sub{color:var(--mut);margin-bottom:14px}
   .bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px;margin-bottom:12px}
@@ -713,21 +893,31 @@ HTML = r"""<!doctype html>
   .bars{display:flex;height:22px;border-radius:6px;overflow:hidden;font-size:12px;margin-bottom:10px}
   .bars div{display:flex;align-items:center;justify-content:center;color:#fff;min-width:0;overflow:hidden}
   .b1{background:#3b82f6}.bx{background:#6b7280}.b2{background:#ef4444}
-  table{width:100%;border-collapse:collapse;font-size:14px}
-  th{color:var(--mut);font-weight:500;text-align:right;padding:4px 6px;font-size:12px}
-  td{padding:6px;text-align:right;border-top:1px solid var(--line)}
+  .tw{overflow-x:auto}
+  table{width:100%;border-collapse:collapse;font-size:13px}
+  th{color:var(--mut);font-weight:500;text-align:right;padding:4px 6px;font-size:12px;white-space:nowrap}
+  td{padding:5px 6px;text-align:right;border-top:1px solid var(--line);white-space:nowrap}
   th:first-child,td:first-child{text-align:left}
+  tr.grp td{text-align:left;color:var(--acc);font-weight:600;border-top:2px solid var(--line);padding-top:10px}
   .pos{color:var(--ok);font-weight:700}.neg{color:var(--mut)}
   .tag{display:inline-block;padding:2px 8px;border-radius:999px;font-size:12px;margin:0 6px 6px 0}
   .tag.v{background:rgba(46,204,113,.15);color:var(--ok);border:1px solid rgba(46,204,113,.4)}
   .tag.s{background:rgba(245,166,35,.15);color:var(--warn);border:1px solid rgba(245,166,35,.4)}
-  .stats{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:10px;font-size:13px}
-  .stats h4{margin:0 0 4px;font-size:13px}
-  .stats div{color:var(--mut)}
+  .stats{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:10px 0 4px;font-size:13px}
+  @media (max-width:640px){.stats{grid-template-columns:1fr}}
+  .tb{background:#121922;border:1px solid var(--line);border-radius:10px;padding:10px}
+  .tb h4{margin:0 0 6px;font-size:14px}
+  .tb div{color:var(--mut);margin-bottom:2px}
+  .tb b{color:var(--txt)}
+  .mot{margin-top:8px;padding-top:8px;border-top:1px dashed var(--line);color:var(--txt)}
+  .lv{display:inline-block;padding:1px 8px;border-radius:999px;font-size:12px;margin-right:6px}
+  .lv-hi{background:rgba(46,204,113,.15);color:var(--ok);border:1px solid rgba(46,204,113,.4)}
+  .lv-mid{background:rgba(245,166,35,.15);color:var(--warn);border:1px solid rgba(245,166,35,.4)}
+  .lv-lo{background:rgba(139,155,176,.15);color:var(--mut);border:1px solid var(--line)}
   .f{display:inline-block;width:18px;height:18px;border-radius:4px;text-align:center;line-height:18px;font-size:11px;color:#fff;margin-right:2px}
   .fV{background:#22a05a}.fR{background:#6b7280}.fP{background:#c0392b}
   details{margin-top:8px}summary{cursor:pointer;color:var(--acc);font-size:13px}
-  .msg{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px;color:var(--mut)}
+  .msg{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px;color:var(--mut);margin-bottom:12px}
   .foot{color:var(--mut);font-size:12px;margin:18px 0}
   .dates button{margin:4px 4px 0 0}
   .top{display:flex;justify-content:space-between;align-items:flex-start;gap:10px;flex-wrap:wrap}
@@ -737,6 +927,13 @@ HTML = r"""<!doctype html>
   #upd button{margin-left:8px}
   .row{display:block;margin-bottom:10px;color:var(--mut)}
   .row input{display:block;width:100%;margin-top:4px}
+  .tabs{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:12px}
+  .tab{border-radius:999px;padding:6px 12px;font-size:14px}
+  .tab.on{background:var(--acc);border-color:var(--acc);color:#fff;font-weight:600}
+  .cnt{opacity:.8;font-size:12px;margin-left:4px}
+  .dot{color:var(--ok);font-size:12px;margin-left:4px}
+  .oddin{width:72px;padding:3px 6px;text-align:right}
+  .hint{color:var(--mut);font-size:12px;margin-top:6px}
 </style>
 </head>
 <body>
@@ -774,16 +971,25 @@ HTML = r"""<!doctype html>
         <option value="0.08">8 %</option>
       </select>
     </label>
+    <label>Řadit
+      <select id="sortBy" onchange="render()">
+        <option value="best">podle nejlepšího tipu</option>
+        <option value="time">podle času</option>
+      </select>
+    </label>
     <label><input type="checkbox" id="onlyTips" onchange="render()"> jen zápasy s tipem</label>
     <button class="primary" onclick="load()">Najít příležitosti</button>
   </div>
 
   <div id="status" class="msg" style="display:none"></div>
+  <div id="tabs" class="tabs"></div>
   <div id="list"></div>
 
   <div class="foot">
-    Model je jednoduchý odhad z historických výsledků. Nezná zranění, rotace ani motivaci týmů a sázkové kanceláře
-    mají obvykle lepší informace. Žádný tip není jistota, vsázej jen to, o co se nebojíš přijít.
+    Model je jednoduchý odhad z historických výsledků. Nezná zranění, rotace ani skutečné cíle klubů a sázkové kanceláře
+    mají obvykle lepší informace. Motivace je jen odhad z pozice v tabulce. Kurzy zdarma máme jen pro výsledek a Over/Under 2.5,
+    u ostatních trhů (rohy, karty, další góly) je pravděpodobnost z modelu a férový kurz: sázka dává smysl, jen když je
+    kurz sázkovky vyšší (zadej ho do pole a uvidíš EV). Žádný tip není jistota, vsázej jen to, o co se nebojíš přijít.
     EV = očekávaný zisk na 1 Kč sázky při správnosti modelu. Čas zápasu je v pražském čase.
   </div>
 </div>
@@ -792,8 +998,9 @@ HTML = r"""<!doctype html>
 const $ = s => document.querySelector(s);
 const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const pct = x => (x*100).toFixed(0) + ' %';
+const num = (x, d) => (x === null || x === undefined) ? '–' : Number(x).toFixed(d === undefined ? 1 : d);
 const TOKEN = '__TOKEN__';
-let DATA = null, CFG = {};
+let DATA = null, CFG = {}, TAB = 'all';
 
 async function api(path, body){
   const opt = {headers: {'X-Token': TOKEN}};
@@ -849,73 +1056,146 @@ function showStatus(html){const s=$('#status');s.style.display=html?'block':'non
 
 async function load(){
   const d = $('#date').value;
-  $('#list').innerHTML='';
+  $('#list').innerHTML = ''; $('#tabs').innerHTML = '';
   showStatus('Načítám data a počítám… (poprvé to může trvat několik sekund)');
-  try{
-    DATA = await api('/api/tips?date='+encodeURIComponent(d));
-  }catch(e){ showStatus('Chyba spojení se serverem.'); return; }
+  DATA = await api('/api/tips?date=' + encodeURIComponent(d));
   render();
 }
 
 function bestEv(m, min){
-  return m.markets.filter(x=>x.ev!==null && x.ev>=min).sort((a,b)=>b.ev-a.ev);
+  return m.markets.filter(x => x.ev !== null && x.ev >= min).sort((a, b) => b.ev - a.ev);
 }
 
-function formHtml(f){return f.split('').map(c=>'<span class="f f'+c+'">'+c+'</span>').join('')||'–';}
+function formHtml(f){return f.split('').map(c => '<span class="f f' + c + '">' + c + '</span>').join('') || '–';}
 
-function statBlock(name, s){
-  return '<div><h4>'+esc(name)+'</h4>'+
-    '<div>Forma: '+formHtml(s.form)+' ('+s.points5+' b.)</div>'+
-    '<div>Góly za/proti (10 z.): '+s.gf10+' / '+s.ga10+'</div>'+
-    '<div>Over 2.5: '+pct(s.over25_10)+' · BTTS: '+pct(s.btts10)+'</div></div>';
+function levelCls(l){return l === 'vysoká' ? 'lv-hi' : (l === 'střední' ? 'lv-mid' : 'lv-lo');}
+
+function motHtml(mo){
+  if(!mo) return '<div class="mot">Motivace: bez dat z tabulky</div>';
+  return '<div class="mot"><span class="lv ' + levelCls(mo.level) + '">Motivace: ' + esc(mo.level || 'neznámá') + '</span>' +
+    esc(mo.label) + '<div>' + esc(mo.detail) + '</div></div>';
+}
+
+function statBlock(name, s, mo){
+  let h = '<div class="tb"><h4>' + esc(name) + '</h4>';
+  h += '<div>Forma: ' + formHtml(s.form) + ' (' + s.points5 + ' b. z 5)</div>';
+  h += '<div>Góly za / proti za posledních ' + s.n10 + ' zápasů: <b>' + num(s.gf10) + ' / ' + num(s.ga10) + '</b></div>';
+  h += '<div>Čisté konto: ' + pct(s.cs10) + ' · Bez vstřeleného gólu: ' + pct(s.fts10) + '</div>';
+  h += '<div>Over 2.5: ' + pct(s.over25_10) + ' · Oba skórují: ' + pct(s.btts10) + '</div>';
+  if(s.yc10 != null) h += '<div>Žluté karty (vlastní / soupeř): <b>' + num(s.yc10) + ' / ' + num(s.yca10) + '</b></div>';
+  if(s.cor10 != null) h += '<div>Rohy (vlastní / soupeř): <b>' + num(s.cor10) + ' / ' + num(s.cora10) + '</b></div>';
+  if(s.rest_days != null) h += '<div>Od posledního zápasu: ' + s.rest_days + ' dní</div>';
+  h += motHtml(mo);
+  return h + '</div>';
+}
+
+function marketsTable(m){
+  let rows = '', last = '';
+  m.markets.forEach(x => {
+    if(x.group !== last){ rows += '<tr class="grp"><td colspan="6">' + esc(x.group) + '</td></tr>'; last = x.group; }
+    const oddCell = x.odds === null
+      ? '<input class="oddin" type="number" step="0.01" min="1.01" placeholder="kurz" data-p="' + x.model + '" oninput="calcEv(this)">'
+      : x.odds.toFixed(2);
+    rows += '<tr><td>' + esc(x.label) + '</td><td>' + pct(x.model) + '</td><td>' +
+      (x.market ? pct(x.market) : '–') + '</td><td>' + (x.fair ? x.fair.toFixed(2) : '–') + '</td><td>' + oddCell +
+      '</td><td class="evc ' + (x.ev !== null && x.ev > 0 ? 'pos' : 'neg') + '">' +
+      (x.ev !== null ? (x.ev * 100).toFixed(1) + ' %' : '–') + '</td></tr>';
+  });
+  return '<div class="tw"><table><tr><th>Trh</th><th>Model</th><th>Trh (bez marže)</th><th>Férový kurz</th><th>Kurz</th><th>EV</th></tr>' +
+    rows + '</table></div>';
+}
+
+function calcEv(inp){
+  const p = parseFloat(inp.dataset.p), o = parseFloat(inp.value);
+  const c = inp.closest('tr').querySelector('.evc');
+  if(o > 1){ const ev = p * o - 1; c.textContent = (ev * 100).toFixed(1) + ' %'; c.className = 'evc ' + (ev > 0 ? 'pos' : 'neg'); }
+  else { c.textContent = '–'; c.className = 'evc neg'; }
+}
+
+function seg(cls, p){
+  return '<div class="' + cls + '" style="width:' + p * 100 + '%">' + (p >= 0.08 ? pct(p) : '') + '</div>';
+}
+
+function cardHtml(m, min){
+  const g = k => m.markets.find(x => x.key === k);
+  const h = g('home'), d = g('draw'), a = g('away');
+  const tips = bestEv(m, min);
+  const tags = tips.map(t => '<span class="tag ' + (t.suspicious ? 's' : 'v') + '">' + esc(t.label) + ' @ ' + t.odds.toFixed(2) +
+    ' · EV ' + (t.ev * 100).toFixed(1) + ' %' + (t.stake ? ' · vsadit ' + t.stake + ' % banku' : '') +
+    (t.suspicious ? ' ⚠ podezřele vysoké' : '') + '</span>').join('');
+  let info = m.xg ? 'Očekávané góly: ' + m.xg[0] + ' : ' + m.xg[1] : 'Bez modelu – jen kurzy trhu';
+  if(m.counts && m.counts.cards != null) info += ' · žluté karty ≈ ' + m.counts.cards;
+  if(m.counts && m.counts.corners != null) info += ' · rohy ≈ ' + m.counts.corners;
+  if(m.approx) info += ' · hrubý odhad z Elo ratingu' + (m.elo ? ' (' + m.elo[0] + ' vs ' + m.elo[1] + ')' : '');
+  if(!m.has_odds) info += ' · kurzy zatím nejsou k dispozici';
+  const stats = m.stats
+    ? '<div class="stats">' + statBlock(m.home, m.stats.home, m.motivation && m.motivation.home) +
+      statBlock(m.away, m.stats.away, m.motivation && m.motivation.away) + '</div>'
+    : '<div class="hint">U pohárových zápasů nejsou k dispozici statistiky týmů ani motivace, jen Elo rating a kurzy.</div>';
+  return '<div class="card">' +
+    '<div class="head"><span>' + esc(m.league) + '</span><span>' + esc(m.time) + '</span></div>' +
+    '<div class="teams">' + esc(m.home) + ' – ' + esc(m.away) + '</div>' +
+    '<div class="xg">' + esc(info) + '</div>' +
+    '<div class="bars">' + seg('b1', h.model) + seg('bx', d.model) + seg('b2', a.model) + '</div>' +
+    (tags ? '<div>' + tags + '</div>' : '') + stats +
+    '<details><summary>Všechny trhy (výsledek, góly, rohy, karty)</summary>' + marketsTable(m) + '</details>' +
+    '</div>';
+}
+
+function renderTabs(all, min){
+  const comps = DATA.competitions || [];
+  if(TAB !== 'all' && !comps.includes(TAB)) TAB = 'all';
+  const nTips = c => all.filter(m => m.league === c).reduce((n, m) => n + bestEv(m, min).length, 0);
+  let h = '<button class="tab' + (TAB === 'all' ? ' on' : '') + '" data-tab="all">Vše<span class="cnt">' + all.length + '</span></button>';
+  comps.forEach(c => {
+    const t = nTips(c);
+    h += '<button class="tab' + (TAB === c ? ' on' : '') + '" data-tab="' + esc(c) + '">' + esc(c) +
+      '<span class="cnt">' + all.filter(m => m.league === c).length + '</span>' + (t ? '<span class="dot">● ' + t + '</span>' : '') + '</button>';
+  });
+  $('#tabs').innerHTML = h;
 }
 
 function render(){
   if(!DATA) return;
-  const notesHtml = (DATA.notes||[]).map(n=>'<div>⚠ '+esc(n)+'</div>').join('');
+  const notesHtml = (DATA.notes || []).map(n => '<div>⚠ ' + esc(n) + '</div>').join('');
   if(DATA.error){ showStatus(esc(DATA.error)); return; }
   const min = parseFloat($('#minEdge').value);
   const only = $('#onlyTips').checked;
-  let ms = DATA.matches.slice();
-  if(!ms.length){
+  const all = DATA.matches;
+  if(!all.length){
     let h = esc(DATA.message || 'Žádné zápasy.') + notesHtml;
     if(DATA.available_dates && DATA.available_dates.length){
-      h += '<div class="dates">Dostupné dny: ' + DATA.available_dates.map(d=>'<button onclick="$(\'#date\').value=\''+esc(d)+'\';load()">'+esc(d)+'</button>').join('') + '</div>';
+      h += '<div class="dates">Dostupné dny: ' + DATA.available_dates.map(d => '<button data-date="' + esc(d) + '">' + esc(d) + '</button>').join('') + '</div>';
     }
-    showStatus(h); $('#list').innerHTML=''; return;
+    showStatus(h); $('#list').innerHTML = ''; $('#tabs').innerHTML = ''; return;
   }
-  ms.sort((a,b)=>{
-    const ea = (bestEv(a,min)[0]||{ev:-9}).ev, eb = (bestEv(b,min)[0]||{ev:-9}).ev;
-    return eb-ea;
-  });
-  if(only) ms = ms.filter(m=>bestEv(m,min).length);
-  const nTips = DATA.matches.reduce((n,m)=>n+bestEv(m,min).length,0);
-  showStatus('Zápasů: '+DATA.matches.length+' · nalezených tipů: '+nTips+
-    (DATA.skipped?' · '+DATA.skipped+' zápasů vynecháno (málo dat o týmu)':'')+notesHtml);
+  const nTips = all.reduce((n, m) => n + bestEv(m, min).length, 0);
+  showStatus('Zápasů: ' + all.length + ' · nalezených tipů: ' + nTips +
+    (DATA.skipped ? ' · ' + DATA.skipped + ' zápasů vynecháno (málo dat o týmu)' : '') + notesHtml);
+  renderTabs(all, min);
 
-  $('#list').innerHTML = ms.map(m=>{
-    const g = k => m.markets.find(x=>x.key===k);
-    const h=g('home'), d=g('draw'), a=g('away');
-    const tips = bestEv(m,min);
-    const tags = tips.map(t=>'<span class="tag '+(t.suspicious?'s':'v')+'">'+esc(t.label)+' @ '+t.odds.toFixed(2)+
-      ' · EV '+(t.ev*100).toFixed(1)+' %'+(t.stake?' · vsadit '+t.stake+' % banku':'')+(t.suspicious?' ⚠ podezřele vysoké':'')+'</span>').join('');
-    const rows = m.markets.map(x=>'<tr><td>'+esc(x.label)+'</td><td>'+pct(x.model)+'</td><td>'+
-      (x.market!==null && x.market>0?pct(x.market):'–')+'</td><td>'+(x.odds?x.odds.toFixed(2):'–')+'</td><td class="'+
-      (x.ev!==null&&x.ev>0?'pos':'neg')+'">'+(x.ev!==null?(x.ev*100).toFixed(1)+' %':'–')+'</td></tr>').join('');
-    return '<div class="card">'+
-      '<div class="head"><span>'+esc(m.league)+'</span><span>'+esc(m.time)+'</span></div>'+
-      '<div class="teams">'+esc(m.home)+' – '+esc(m.away)+'</div>'+
-      '<div class="xg">'+(m.xg?'Očekávané góly: '+m.xg[0]+' : '+m.xg[1]:'Bez modelu – jen kurzy trhu')+(m.approx?' · hrubý odhad z Elo ratingu'+(m.elo?' ('+m.elo[0]+' vs '+m.elo[1]+')':''):'')+(m.has_odds?'':' · kurzy zatím nejsou k dispozici')+'</div>'+
-      '<div class="bars"><div class="b1" style="width:'+h.model*100+'%">'+pct(h.model)+'</div>'+
-      '<div class="bx" style="width:'+d.model*100+'%">'+pct(d.model)+'</div>'+
-      '<div class="b2" style="width:'+a.model*100+'%">'+pct(a.model)+'</div></div>'+
-      (tags?'<div>'+tags+'</div>':'')+
-      '<details><summary>Všechny trhy a statistiky</summary>'+
-      '<table><tr><th>Trh</th><th>Model</th><th>Trh (bez marže)</th><th>Kurz</th><th>EV</th></tr>'+rows+'</table>'+
-      (m.stats?'<div class="stats">'+statBlock(m.home,m.stats.home)+statBlock(m.away,m.stats.away)+'</div>':'')+'</details>'+
-      '</div>';
-  }).join('');
+  let ms = TAB === 'all' ? all.slice() : all.filter(m => m.league === TAB);
+  if(only) ms = ms.filter(m => bestEv(m, min).length);
+  if($('#sortBy').value === 'best'){
+    ms.sort((a, b) => {
+      const ea = (bestEv(a, min)[0] || {ev: -9}).ev, eb = (bestEv(b, min)[0] || {ev: -9}).ev;
+      return eb - ea || a.time.localeCompare(b.time);
+    });
+  } else {
+    ms.sort((a, b) => a.time.localeCompare(b.time));
+  }
+  $('#list').innerHTML = ms.map(m => cardHtml(m, min)).join('') ||
+    '<div class="msg">V této záložce nejsou žádné zápasy s tipem. Zkus snížit Min. EV nebo vypnout filtr.</div>';
 }
+
+$('#tabs').addEventListener('click', e => {
+  const b = e.target.closest('button'); if(!b) return;
+  TAB = b.dataset.tab; render();
+});
+$('#status').addEventListener('click', e => {
+  const b = e.target.closest('button[data-date]'); if(!b) return;
+  $('#date').value = b.dataset.date; load();
+});
 
 async function initApp(){
   $('#date').value = iso(new Date());
