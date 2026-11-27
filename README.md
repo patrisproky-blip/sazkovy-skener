@@ -13,6 +13,10 @@ Evropská a Konferenční liga).
 - U obou týmů: forma, průměr gólů za posledních 10 zápasů, čistá konta, karty, rohy a odpočinek.
 - Motivace: odhad z pozice v tabulce (boj o titul, o poháry, o záchranu, střed tabulky).
   Je to jen orientační odhad, model nezná zranění ani rotace.
+- Pohárové zápasy (Liga mistrů, Evropská, Konferenční liga): statistiky, karty, rohy a motivace se přebírají z domácích lig týmů
+  (kromě hlavních lig i Itálie, Francie, Nizozemsko, Portugalsko, Belgie, Turecko a Skotsko, jen jako zdroj dat).
+  Tým, který v těchto datech nenajdeme, zůstane jen s Elo ratingem a kurzy.
+- Světlý i tmavý vzhled (tlačítko měsíce nahoře), pevný panel s filtry a záložkami, souhrnné dlaždice.
 
 ## Poprvé (sestavení .exe)
 
