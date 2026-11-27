@@ -35,7 +35,7 @@ from datetime import datetime, date, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 BASE = "https://www.football-data.co.uk"
-APP_VERSION = "1.2.1"
+APP_VERSION = "1.3.0"
 DATA_DIR = os.environ.get("SAZKOVY_DATA") or os.path.dirname(os.path.abspath(__file__))
 CACHE_DIR = os.path.join(DATA_DIR, "cache")
 CONFIG_PATH = os.path.join(DATA_DIR, "config.json")
@@ -77,6 +77,7 @@ SUSPICIOUS_EV = 0.20      # EV nad 20 % je podezřelé (model nejspíš něco ne
 MAX_GOALS = 10
 CARD_LINES = (3.5, 4.5, 5.5)       # hranice pro Over/Under žlutých karet
 CORNER_LINES = (8.5, 9.5, 10.5)    # hranice pro Over/Under rohů
+FOUL_LINES = (21.5, 23.5, 25.5)    # hranice pro Over/Under faulů
 # Zóny tabulky (orientační): first = počet míst "titul / přímý postup", mid = poslední příčka
 # evropských pohárů / baráže o postup, rel = počet sestupových (a barážových) míst, second = druhá liga
 ZONES = {
@@ -179,6 +180,7 @@ def load_results(div, today):
                 matches.append({"date": d, "home": h, "away": a, "hg": hg, "ag": ag,
                                 "hy": _int(r, "HY"), "ay": _int(r, "AY"),   # žluté karty
                                 "hc": _int(r, "HC"), "ac": _int(r, "AC"),   # rohy
+                                "hf": _int(r, "HF"), "af": _int(r, "AF"),   # fauly
                                 "cur": code == codes[0]})                   # aktuální sezóna
     matches.sort(key=lambda m: m["date"])
     return matches
@@ -201,16 +203,16 @@ def build_model(matches, today):
     acc = {}
     hist = {}
     for m in matches:
-        for team, gf, ga, home, yc, yca, co, coa in (
-                (m["home"], m["hg"], m["ag"], True, m["hy"], m["ay"], m["hc"], m["ac"]),
-                (m["away"], m["ag"], m["hg"], False, m["ay"], m["hy"], m["ac"], m["hc"])):
+        for team, gf, ga, home, yc, yca, co, coa, fo, foa in (
+                (m["home"], m["hg"], m["ag"], True, m["hy"], m["ay"], m["hc"], m["ac"], m["hf"], m["af"]),
+                (m["away"], m["ag"], m["hg"], False, m["ay"], m["hy"], m["ac"], m["hc"], m["af"], m["hf"])):
             t = acc.setdefault(team, {"w": 0.0, "gf": 0.0, "ga": 0.0, "n": 0})
             t["w"] += m["w"]
             t["gf"] += m["w"] * gf
             t["ga"] += m["w"] * ga
             t["n"] += 1
             hist.setdefault(team, []).append({"date": m["date"], "gf": gf, "ga": ga, "home": home,
-                                              "yc": yc, "yca": yca, "cor": co, "cora": coa})
+                                              "yc": yc, "yca": yca, "cor": co, "cora": coa, "fo": fo, "foa": foa})
 
     att, deff, games = {}, {}, {}
     for team, t in acc.items():
@@ -220,6 +222,7 @@ def build_model(matches, today):
     return {"avg_h": avg_h, "avg_a": avg_a, "att": att, "def": deff, "games": games, "hist": hist,
             "cards": rate_model(matches, today, "hy", "ay"),
             "corners": rate_model(matches, today, "hc", "ac"),
+            "fouls": rate_model(matches, today, "hf", "af"),
             "table": build_table(matches),
             "n_matches": len(matches), "last_date": matches[-1]["date"].isoformat()}
 
@@ -284,7 +287,8 @@ def count_markets(model, home, away):
     """Trhy na žluté karty a rohy + očekávané počty. Vrací (seznam trhů, očekávané počty)."""
     out, means = [], {}
     for key, lines, tag, name in (("cards", CARD_LINES, "yc", "Žluté karty"),
-                                  ("corners", CORNER_LINES, "co", "Rohy")):
+                                  ("corners", CORNER_LINES, "co", "Rohy"),
+                                  ("fouls", FOUL_LINES, "fo", "Fauly")):
         rm = model.get(key)
         if not rm or home not in rm["for"] or away not in rm["for"]:
             continue
@@ -424,6 +428,8 @@ def team_stats(model, team, target=None):
         "yca10": _avg([x["yca"] for x in last10]),
         "cor10": _avg([x["cor"] for x in last10]),
         "cora10": _avg([x["cora"] for x in last10]),
+        "fo10": _avg([x["fo"] for x in last10]),
+        "foa10": _avg([x["foa"] for x in last10]),
         "rest_days": (target - h[-1]["date"]).days if (h and target) else None,
         "games": len(h),
         "n10": len(last10),
@@ -693,7 +699,8 @@ def cup_counts(sh, sa):
     if not sh or not sa:
         return out, means
     for key, own, opp, lines, tag, name in (("cards", "yc10", "yca10", CARD_LINES, "yc", "Žluté karty"),
-                                            ("corners", "cor10", "cora10", CORNER_LINES, "co", "Rohy")):
+                                            ("corners", "cor10", "cora10", CORNER_LINES, "co", "Rohy"),
+                                            ("fouls", "fo10", "foa10", FOUL_LINES, "fo", "Fauly")):
         vals = [sh[own], sh[opp], sa[own], sa[opp]]
         if any(v is None for v in vals):
             continue
@@ -1445,7 +1452,10 @@ const CMP = [
   ['Over 2.5 gólu', 'over25_10', 'pct', null],
   ['Oba týmy skórují', 'btts10', 'pct', null],
   ['Žluté karty', 'yc10', 'num', null],
-  ['Rohy', 'cor10', 'num', null],
+  ['Rohy (zápasy týmu)', 'cor10', 'num', null],
+  ['Rohy soupeřů proti němu', 'cora10', 'num', null],
+  ['Fauly', 'fo10', 'num', null],
+  ['Fauly soupeřů proti němu', 'foa10', 'num', null],
   ['Dní od zápasu', 'rest_days', 'int', null]
 ];
 
@@ -1520,6 +1530,7 @@ function cardHtml(m, min){
   if(m.xg) meta += '<span class="pill">Očekávané góly <b>' + m.xg[0] + ' : ' + m.xg[1] + '</b></span>';
   if(m.counts && m.counts.cards != null) meta += '<span class="pill">Žluté karty <b>≈ ' + m.counts.cards + '</b></span>';
   if(m.counts && m.counts.corners != null) meta += '<span class="pill">Rohy <b>≈ ' + m.counts.corners + '</b></span>';
+  if(m.counts && m.counts.fouls != null) meta += '<span class="pill">Fauly <b>≈ ' + m.counts.fouls + '</b></span>';
   if(m.approx) meta += '<span class="pill">Odhad z Elo' + (m.have_stats ? ' + ligových statistik' : '') + (m.elo ? ' (' + m.elo[0] + ' vs ' + m.elo[1] + ')' : '') + '</span>';
   if(m.market_only) meta += '<span class="pill">Bez modelu – jen kurzy trhu</span>';
   if(!m.has_odds) meta += '<span class="pill">Kurzy zatím nejsou</span>';
