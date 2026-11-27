@@ -35,7 +35,7 @@ from datetime import datetime, date, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 BASE = "https://www.football-data.co.uk"
-APP_VERSION = "1.2.0"
+APP_VERSION = "1.2.1"
 DATA_DIR = os.environ.get("SAZKOVY_DATA") or os.path.dirname(os.path.abspath(__file__))
 CACHE_DIR = os.path.join(DATA_DIR, "cache")
 CONFIG_PATH = os.path.join(DATA_DIR, "config.json")
@@ -220,7 +220,8 @@ def build_model(matches, today):
     return {"avg_h": avg_h, "avg_a": avg_a, "att": att, "def": deff, "games": games, "hist": hist,
             "cards": rate_model(matches, today, "hy", "ay"),
             "corners": rate_model(matches, today, "hc", "ac"),
-            "table": build_table(matches)}
+            "table": build_table(matches),
+            "n_matches": len(matches), "last_date": matches[-1]["date"].isoformat()}
 
 
 def poisson(k, lam):
@@ -844,10 +845,23 @@ def local_time(d, t):
         return t or ""
 
 
+def skip_reason(model, home, away):
+    if not model:
+        return "chybí historické výsledky ligy (nepodařilo se je stáhnout, nebo jich je málo)"
+    for t in (home, away):
+        if t not in model["att"]:
+            return f"tým „{t}“ není v historii výsledků"
+        if model["games"][t] < MIN_GAMES:
+            return f"tým „{t}“ má jen {model['games'][t]} odehraných zápasů"
+    return "model se nepodařilo spočítat"
+
+
 def tips_for(target):
     today = date.today()
     notes, out, avail = [], [], []
     skipped = 0
+    all_day, day_supported = [], []
+    diag = {"source_rows": 0, "source_dates": [], "day_total": 0, "unsupported": {}, "leagues": []}
 
     fixtures = read_csv(fetch(f"{BASE}/fixtures.csv"))
     if not fixtures:
@@ -855,15 +869,30 @@ def tips_for(target):
                      "Zkontroluj připojení k internetu.")
     else:
         avail = sorted({parse_date(r.get("Date")) for r in fixtures if parse_date(r.get("Date"))})
-        day_rows = [r for r in fixtures if parse_date(r.get("Date")) == target and r.get("Div") in LEAGUES]
-        for r in day_rows:
+        diag["source_rows"] = len(fixtures)
+        diag["source_dates"] = [d.isoformat() for d in avail][:20]
+        all_day = [r for r in fixtures if parse_date(r.get("Date")) == target]
+        day_supported = [r for r in all_day if r.get("Div") in LEAGUES]
+        diag["day_total"] = len(all_day)
+        for r in all_day:
+            if r.get("Div") not in LEAGUES:
+                code = (r.get("Div") or "?").strip() or "?"
+                diag["unsupported"][code] = diag["unsupported"].get(code, 0) + 1
+        per = {}
+        for r in day_supported:
             div = r["Div"]
             model = get_model(div, today)
-            home, away = r["HomeTeam"].strip(), r["AwayTeam"].strip()
-            pred = predict(model, home, away) if model else None
+            home, away = (r.get("HomeTeam") or "").strip(), (r.get("AwayTeam") or "").strip()
+            info = per.setdefault(div, {"league": LEAGUES[div], "fixtures": 0, "modeled": 0,
+                                        "results": model["n_matches"] if model else 0,
+                                        "last_result": model["last_date"] if model else None, "skipped": []})
+            info["fixtures"] += 1
+            pred = predict(model, home, away) if (model and home and away) else None
             if not pred:
                 skipped += 1
+                info["skipped"].append({"match": f"{home} – {away}", "reason": skip_reason(model, home, away)})
                 continue
+            info["modeled"] += 1
             out.append({
                 "league": LEAGUES[div],
                 "time": local_time(target, r.get("Time")),
@@ -877,6 +906,7 @@ def tips_for(target):
                 "motivation": {"home": motivation(model.get("table"), home, div),
                                "away": motivation(model.get("table"), away, div)},
             })
+        diag["leagues"] = list(per.values())
 
     cup_out, cup_skipped, cup_notes = cup_matches(target, today)
     out += cup_out
@@ -885,10 +915,20 @@ def tips_for(target):
 
     out.sort(key=lambda m: m["time"])
     order = list(LEAGUES.values()) + list(CUPS.values())
-    res = {"matches": out, "skipped": skipped, "date": target.isoformat(), "notes": notes,
+    res = {"matches": out, "skipped": skipped, "date": target.isoformat(), "notes": notes, "diag": diag,
            "competitions": [c for c in order if any(m["league"] == c for m in out)]}
     if not out:
-        res["message"] = "Pro tento den nejsou ve zdrojích žádné zápasy z podporovaných soutěží."
+        if not fixtures:
+            res["message"] = "Seznam zápasů se nepodařilo načíst, zkontroluj připojení k internetu."
+        elif day_supported:
+            res["message"] = (f"Zdroj má pro tento den {len(day_supported)} zápasů z podporovaných lig, "
+                              "ale u žádného se nepodařilo spočítat model (podrobnosti níže).")
+        elif all_day:
+            codes = ", ".join(f"{k} ({v})" for k, v in diag["unsupported"].items())
+            res["message"] = (f"Zdroj má pro tento den {len(all_day)} zápasů, ale jen z lig, které aplikace "
+                              f"nezobrazuje: {codes}.")
+        else:
+            res["message"] = "Zdroj dat nemá pro tento den žádné zápasy z podporovaných lig."
         res["available_dates"] = [d.isoformat() for d in avail if d >= today][:14]
     return res
 
@@ -1209,6 +1249,8 @@ HTML = r"""<!doctype html>
   .dates{margin-top:14px;display:flex;gap:6px;flex-wrap:wrap;justify-content:center}
   .sk{background:linear-gradient(90deg,var(--panel2),var(--line),var(--panel2));background-size:200% 100%;animation:sh 1.3s infinite linear;border-radius:10px}
   @keyframes sh{to{background-position:-200% 0}}
+  .diag{white-space:pre-wrap;word-break:break-word;font:12px/1.55 ui-monospace,Consolas,"Cascadia Mono",monospace;
+    background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:10px 12px;color:var(--mut);margin:10px 0}
   .help{color:var(--mut);font-size:13px;margin-top:24px}
   .help summary{cursor:pointer;color:var(--acc);font-weight:600}
   .help ul{margin:10px 0 0;padding-left:20px}
@@ -1524,8 +1566,30 @@ function tilesHtml(all, min){
     '<div class="tile"><span>Tipů nad prahem</span><b>' + nTips + '</b></div>' +
     '<div class="tile"><span>Nejlepší EV</span><b class="' + (best ? 'g' : '') + '">' + (best ? '+' + (best.ev * 100).toFixed(1) + ' %' : '–') + '</b>' +
     '<small>' + esc(best ? best.label + ' · ' + best.match : 'žádný tip nad zvoleným prahem') + '</small></div></div>' +
-    (DATA.skipped ? '<div class="small">' + DATA.skipped + ' zápasů vynecháno (málo dat o týmu).</div>' : '');
+    (DATA.skipped ? '<div class="small">' + DATA.skipped + ' zápasů vynecháno (málo dat o týmu).</div>' + diagBlock() : '');
 }
+
+function diagText(){
+  const g = DATA && DATA.diag; if(!g) return '';
+  const L = [];
+  L.push('Datum: ' + DATA.date);
+  L.push('Zdroj football-data.co.uk/fixtures.csv: ' + g.source_rows + ' zápasů' + (g.source_dates.length ? ', dny: ' + g.source_dates.join(', ') : ''));
+  L.push('Zápasů ve zdroji pro tento den: ' + g.day_total);
+  const un = Object.keys(g.unsupported).map(k => k + ' (' + g.unsupported[k] + ')').join(', ');
+  if(un) L.push('Z lig, které aplikace nezobrazuje: ' + un);
+  g.leagues.forEach(l => {
+    L.push(l.league + ': ve zdroji ' + l.fixtures + ', spočítáno ' + l.modeled + ', historie ' + l.results + ' zápasů' + (l.last_result ? ' (poslední ' + l.last_result + ')' : ''));
+    l.skipped.forEach(s => L.push('   vynecháno: ' + s.match + ' – ' + s.reason));
+  });
+  (DATA.notes || []).forEach(n => L.push('Poznámka: ' + n));
+  return L.join('\n');
+}
+function diagBlock(){
+  const t = diagText(); if(!t) return '';
+  return '<details class="help"><summary>Technické podrobnosti o zdroji</summary><pre class="diag" id="diagTxt">' + esc(t) +
+    '</pre><button class="btn" onclick="copyDiag()">Kopírovat</button></details>';
+}
+function copyDiag(){ try{ navigator.clipboard.writeText($('#diagTxt').textContent); }catch(e){} }
 
 function render(){
   if(!DATA) return;
@@ -1538,9 +1602,12 @@ function render(){
     $('#sum').innerHTML = ''; $('#tabs').innerHTML = '';
     let h = '<div class="empty"><div class="ei">📅</div><div class="et">Žádné zápasy pro tento den</div><div>' + esc(DATA.message || '') + '</div>';
     if(DATA.available_dates && DATA.available_dates.length){
-      h += '<div class="dates">' + DATA.available_dates.map(d => '<button class="btn" data-date="' + esc(d) + '">' + esc(d) + '</button>').join('') + '</div>';
+      h += '<div class="small" style="margin-top:14px">Zdroj má zápasy pro tyto dny:</div><div class="dates">' +
+        DATA.available_dates.map(d => '<button class="btn" data-date="' + esc(d) + '">' + esc(d) + '</button>').join('') + '</div>';
     }
-    $('#list').innerHTML = h + '</div>';
+    h += '</div><div class="hint">Aplikace zobrazuje Premier League, Championship, 1. a 2. Bundesligu, La Ligu, Segundu a evropské poháry. ' +
+      'Česká liga a další soutěže zatím nejsou podporované.</div>';
+    $('#list').innerHTML = h + diagBlock();
     return;
   }
   $('#sum').innerHTML = tilesHtml(all, min);

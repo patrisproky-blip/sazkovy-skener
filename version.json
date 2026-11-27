@@ -1,6 +1,6 @@
 {
-  "version": "1.2.0",
+  "version": "1.2.1",
   "url": "https://raw.githubusercontent.com/patrisproky-blip/sazkovy-skener/main/app_core.py",
-  "sha256": "86d843b718adf540fefb994454cede2a2a1c293544909949529b67a651e04d58",
-  "notes": "Poháry s ligovými statistikami a nový vzhled"
+  "sha256": "de27ce3eba2bd04d867f0f3a4be63db0e5e9e18c9ab46b97899d86bf51e61f43",
+  "notes": "Přesnější hlášení, když nejsou zápasy + technické podrobnosti o zdroji"
 }
