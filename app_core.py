@@ -35,7 +35,7 @@ from datetime import datetime, date, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 BASE = "https://www.football-data.co.uk"
-APP_VERSION = "1.4.0"
+APP_VERSION = "1.4.1"
 DATA_DIR = os.environ.get("SAZKOVY_DATA") or os.path.dirname(os.path.abspath(__file__))
 CACHE_DIR = os.path.join(DATA_DIR, "cache")
 CONFIG_PATH = os.path.join(DATA_DIR, "config.json")
@@ -925,8 +925,9 @@ def load_hockey(today):
 
 
 def hockey_model(matches, today):
-    if len(matches) < 30:
-        return None
+    if not matches:
+        return {"avg_h": 3.1, "avg_a": 2.8, "att": {}, "def": {}, "games": {}, "hist": {}, "n_matches": 0,
+                "last_date": None, "prior": True}
     sw = shg = sag = 0.0
     for m in matches:
         m["w"] = 0.5 ** ((today - m["date"]).days / HALF_LIFE_DAYS)
@@ -947,7 +948,7 @@ def hockey_model(matches, today):
         deff[team] = ((t["ga"] + SHRINK_K * avg_team) / (t["w"] + SHRINK_K)) / avg_team
         games[team] = t["n"]
     return {"avg_h": avg_h, "avg_a": avg_a, "att": att, "def": deff, "games": games, "hist": hist,
-            "n_matches": len(matches), "last_date": matches[-1]["date"].isoformat()}
+            "n_matches": len(matches), "last_date": matches[-1]["date"].isoformat(), "prior": len(matches) < 30}
 
 
 HOCKEY_MARKETS = [
@@ -1011,30 +1012,29 @@ def hockey_matches(target, today):
         if loc.date() == target:
             day.append((loc, e))
     if not day:
+        notes.append(f"Hokej: ve zdroji (TheSportsDB) není pro tento den žádný zápas extraligy "
+                     f"(uloženo {len(events)} zápasů, z toho {len(matches)} odehraných).")
         return [], 0, notes
     model = hockey_model(matches, today)
-    out, skipped = [], 0
+    out = []
+    low = model["prior"] or len(matches) < 30
     for loc, e in sorted(day, key=lambda x: x[0]):
         home, away = e["home"], e["away"]
-        ok = (model and home in model["att"] and away in model["att"]
-              and model["games"][home] >= MIN_GAMES and model["games"][away] >= MIN_GAMES)
-        if not ok:
-            skipped += 1
-            continue
-        lh = model["avg_h"] * model["att"][home] * model["def"][away]
-        la = model["avg_a"] * model["att"][away] * model["def"][home]
+        lh = model["avg_h"] * model["att"].get(home, 1.0) * model["def"].get(away, 1.0)
+        la = model["avg_a"] * model["att"].get(away, 1.0) * model["def"].get(home, 1.0)
+        known = home in model["hist"] and away in model["hist"]
         pred = hockey_pred(lh, la)
+        stats = None
+        if known:
+            stats = {"home": hockey_stats(model, home, target), "away": hockey_stats(model, away, target)}
         out.append({"league": HOCKEY_NAME, "time": loc.strftime("%H:%M"), "home": home, "away": away,
                     "xg": [round(lh, 2), round(la, 2)], "markets": evaluate(pred, {}), "has_odds": False,
-                    "counts": {"goals": round(lh + la, 2)}, "no_odds_note": True,
-                    "stats": {"home": hockey_stats(model, home, target), "away": hockey_stats(model, away, target)},
-                    "motivation": None})
-    if skipped:
-        notes.append(f"Hokej: {skipped} zápasů vynecháno (málo odehraných zápasů týmu v uložené historii).")
-    if model is None:
-        notes.append("Hokej: zatím je uloženo méně než 30 odehraných zápasů, model nejde spočítat. "
-                     "Historie se při každém spuštění doplňuje.")
-    return out, skipped, notes
+                    "counts": {"goals": round(lh + la, 2)}, "low_data": low or not known,
+                    "stats": stats, "motivation": None})
+    if low:
+        notes.append(f"Hokej: v uložené historii je zatím jen {len(matches)} odehraných zápasů, odhady jsou "
+                     "hrubé (blízko průměru ligy). Zpřesní se, jak se historie doplňuje.")
+    return out, 0, notes
 
 
 # ------------------------------------------------------------- hlavní API ---
@@ -1747,6 +1747,7 @@ function cardHtml(m, min){
   if(m.counts && m.counts.cards != null) meta += '<span class="pill">Žluté karty <b>≈ ' + m.counts.cards + '</b></span>';
   if(m.counts && m.counts.corners != null) meta += '<span class="pill">Rohy <b>≈ ' + m.counts.corners + '</b></span>';
   if(m.counts && m.counts.fouls != null) meta += '<span class="pill">Fauly <b>≈ ' + m.counts.fouls + '</b></span>';
+  if(m.low_data) meta += '<span class="pill">Málo dat – hrubý odhad</span>';
   if(m.approx) meta += '<span class="pill">Odhad z Elo' + (m.have_stats ? ' + ligových statistik' : '') + (m.elo ? ' (' + m.elo[0] + ' vs ' + m.elo[1] + ')' : '') + '</span>';
   if(m.market_only) meta += '<span class="pill">Bez modelu – jen kurzy trhu</span>';
   if(!m.has_odds) meta += '<span class="pill">Kurzy zatím nejsou</span>';

@@ -1,6 +1,6 @@
 {
-  "version": "1.4.0",
+  "version": "1.4.1",
   "url": "https://raw.githubusercontent.com/patrisproky-blip/sazkovy-skener/main/app_core.py",
-  "sha256": "c454b372ad05831f51149b94dd0b1902138960ec8637ee14e74572217ea46e97",
-  "notes": "Česká hokejová extraliga (výsledek, vítěz vč. prodloužení, góly)"
+  "sha256": "b368c34ab12839d969e9d38a321a05cd9881b1c15136c29bdac92726ffbedc48",
+  "notes": "Hokej se zobrazí i s málo historie (hrubý odhad), jasnější hlášení"
 }
