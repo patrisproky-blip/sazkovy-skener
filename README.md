@@ -16,6 +16,8 @@ Evropská a Konferenční liga).
 - Pohárové zápasy (Liga mistrů, Evropská, Konferenční liga): statistiky, karty, rohy a motivace se přebírají z domácích lig týmů
   (kromě hlavních lig i Itálie, Francie, Nizozemsko, Portugalsko, Belgie, Turecko a Skotsko, jen jako zdroj dat).
   Tým, který v těchto datech nenajdeme, zůstane jen s Elo ratingem a kurzy.
+- Hokej: česká extraliga (záložka „Hokej – Česká extraliga“). Výsledek za 60 minut, vítěz včetně prodloužení, Over/Under 4.5/5.5/6.5 gólu, oba týmy skórují, očekávaný počet gólů a průměry za 10 zápasů.
+  Data jdou z TheSportsDB (zdarma, bez kurzů, takže je vidět jen férový kurz). API dává jen výřez zápasů, proto si aplikace historii ukládá a s každým spuštěním ji doplňuje; model naběhne, až je uloženo aspoň 30 zápasů. Motivace u hokeje chybí.
 - Světlý i tmavý vzhled (tlačítko měsíce nahoře), pevný panel s filtry a záložkami, souhrnné dlaždice.
 
 ## Poprvé (sestavení .exe)

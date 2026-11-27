@@ -35,7 +35,7 @@ from datetime import datetime, date, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 BASE = "https://www.football-data.co.uk"
-APP_VERSION = "1.3.0"
+APP_VERSION = "1.4.0"
 DATA_DIR = os.environ.get("SAZKOVY_DATA") or os.path.dirname(os.path.abspath(__file__))
 CACHE_DIR = os.path.join(DATA_DIR, "cache")
 CONFIG_PATH = os.path.join(DATA_DIR, "config.json")
@@ -78,6 +78,14 @@ MAX_GOALS = 10
 CARD_LINES = (3.5, 4.5, 5.5)       # hranice pro Over/Under žlutých karet
 CORNER_LINES = (8.5, 9.5, 10.5)    # hranice pro Over/Under rohů
 FOUL_LINES = (21.5, 23.5, 25.5)    # hranice pro Over/Under faulů
+
+# Hokej: česká extraliga z TheSportsDB (zdarma, bez kurzů)
+HOCKEY_NAME = "Hokej – Česká extraliga"
+SPORTSDB = "https://www.thesportsdb.com/api/v1/json/123"
+HOCKEY_LEAGUE_ID = 4923
+HOCKEY_TTL = 3 * 3600
+HOCKEY_LINES = (4.5, 5.5, 6.5)
+HOCKEY_PATH = os.path.join(DATA_DIR, "hockey_history.json")
 # Zóny tabulky (orientační): first = počet míst "titul / přímý postup", mid = poslední příčka
 # evropských pohárů / baráže o postup, rel = počet sestupových (a barážových) míst, second = druhá liga
 ZONES = {
@@ -231,7 +239,9 @@ def poisson(k, lam):
     return math.exp(-lam) * lam ** k / math.factorial(k)
 
 
-def score_matrix(lh, la):
+def score_matrix(lh, la, rho=None):
+    RHO = globals()["RHO"] if rho is None else rho
+
     def tau(i, j):
         if i == 0 and j == 0:
             return 1 - lh * la * RHO
@@ -501,7 +511,7 @@ def evaluate(pred, row, mw=MARKET_WEIGHT):
     if ou:
         fair.update(fair_probs(ou))
 
-    items = [(k, label, group, pred["p"][k]) for k, label, group in MARKETS] + list(pred.get("extra", []))
+    items = [(k, label, group, pred["p"][k]) for k, label, group in pred.get("market_list", MARKETS)] + list(pred.get("extra", []))
     markets = []
     for key, label, group, prob in items:
         item = {"key": key, "label": label, "group": group, "model": round(prob, 4), "odds": None,
@@ -831,6 +841,202 @@ def cup_matches(target, today):
     return out, skipped, notes
 
 
+
+# ------------------------------------------------------------------ hokej ----
+def hockey_season(today):
+    y = today.year if today.month >= 8 else today.year - 1
+    return f"{y}-{y + 1}", f"{y - 1}-{y}"
+
+
+def _sportsdb(path):
+    text = fetch(f"{SPORTSDB}/{path}", ttl=HOCKEY_TTL)
+    try:
+        data = json.loads(text) if text else None
+    except ValueError:
+        return None
+    return data
+
+
+def _event_utc(ev):
+    ts = (ev.get("strTimestamp") or "").strip()
+    for fmt, val in (("%Y-%m-%dT%H:%M:%S", ts[:19]),
+                     ("%Y-%m-%d %H:%M:%S", f"{ev.get('dateEvent') or ''} {ev.get('strTime') or '00:00:00'}"[:19])):
+        try:
+            return datetime.strptime(val, fmt)
+        except ValueError:
+            pass
+    return None
+
+
+def _score(v):
+    try:
+        return int(v)
+    except (TypeError, ValueError):
+        return None
+
+
+def load_hockey(today):
+    """Vrací (zápasy, události, poznámky). Historie se průběžně ukládá do souboru, protože zdarma API dává jen výřez."""
+    notes = []
+    store = {}
+    try:
+        with open(HOCKEY_PATH, encoding="utf-8") as f:
+            store = json.load(f)
+    except (OSError, ValueError):
+        store = {}
+    got, seen_any = {}, False
+    cur, prev = hockey_season(today)
+    for path in (f"eventsseason.php?id={HOCKEY_LEAGUE_ID}&s={cur}", f"eventsseason.php?id={HOCKEY_LEAGUE_ID}&s={prev}",
+                 f"eventspastleague.php?id={HOCKEY_LEAGUE_ID}", f"eventsnextleague.php?id={HOCKEY_LEAGUE_ID}"):
+        data = _sportsdb(path)
+        if not data:
+            continue
+        for ev in (data.get("events") or data.get("results") or []):
+            if not isinstance(ev, dict) or not ev.get("idEvent"):
+                continue
+            seen_any = True
+            utc = _event_utc(ev)
+            if not utc or not ev.get("strHomeTeam") or not ev.get("strAwayTeam"):
+                continue
+            got[str(ev["idEvent"])] = {"t": utc.strftime("%Y-%m-%dT%H:%M:%S"), "h": ev["strHomeTeam"].strip(),
+                                       "a": ev["strAwayTeam"].strip(),
+                                       "hg": _score(ev.get("intHomeScore")), "ag": _score(ev.get("intAwayScore"))}
+    if not seen_any:
+        notes.append("Hokej: nepodařilo se načíst data z TheSportsDB, použita jen dříve uložená historie.")
+    store.update(got)
+    if got:
+        try:
+            os.makedirs(DATA_DIR, exist_ok=True)
+            with open(HOCKEY_PATH, "w", encoding="utf-8") as f:
+                json.dump(store, f)
+        except OSError:
+            pass
+    matches, events = [], []
+    for e in store.values():
+        try:
+            utc = datetime.strptime(e["t"], "%Y-%m-%dT%H:%M:%S")
+        except (KeyError, ValueError):
+            continue
+        events.append({"utc": utc, "home": e["h"], "away": e["a"]})
+        if e.get("hg") is not None and e.get("ag") is not None and utc.date() <= today:
+            matches.append({"date": utc.date(), "home": e["h"], "away": e["a"], "hg": e["hg"], "ag": e["ag"]})
+    matches.sort(key=lambda m: m["date"])
+    return matches, events, notes
+
+
+def hockey_model(matches, today):
+    if len(matches) < 30:
+        return None
+    sw = shg = sag = 0.0
+    for m in matches:
+        m["w"] = 0.5 ** ((today - m["date"]).days / HALF_LIFE_DAYS)
+        sw += m["w"]
+        shg += m["w"] * m["hg"]
+        sag += m["w"] * m["ag"]
+    avg_h, avg_a = shg / sw, sag / sw
+    avg_team = (avg_h + avg_a) / 2
+    acc, hist = {}, {}
+    for m in matches:
+        for team, gf, ga, home in ((m["home"], m["hg"], m["ag"], True), (m["away"], m["ag"], m["hg"], False)):
+            t = acc.setdefault(team, {"w": 0.0, "gf": 0.0, "ga": 0.0, "n": 0})
+            t["w"] += m["w"]; t["gf"] += m["w"] * gf; t["ga"] += m["w"] * ga; t["n"] += 1
+            hist.setdefault(team, []).append({"date": m["date"], "gf": gf, "ga": ga, "home": home})
+    att, deff, games = {}, {}, {}
+    for team, t in acc.items():
+        att[team] = ((t["gf"] + SHRINK_K * avg_team) / (t["w"] + SHRINK_K)) / avg_team
+        deff[team] = ((t["ga"] + SHRINK_K * avg_team) / (t["w"] + SHRINK_K)) / avg_team
+        games[team] = t["n"]
+    return {"avg_h": avg_h, "avg_a": avg_a, "att": att, "def": deff, "games": games, "hist": hist,
+            "n_matches": len(matches), "last_date": matches[-1]["date"].isoformat()}
+
+
+HOCKEY_MARKETS = [
+    ("home", "Výhra domácích v základní hrací době (1)", "Výsledek (60 min)"),
+    ("draw", "Remíza po 60 minutách (X)", "Výsledek (60 min)"),
+    ("away", "Výhra hostů v základní hrací době (2)", "Výsledek (60 min)"),
+    ("dc1x", "Domácí neprohrají za 60 min (1X)", "Výsledek (60 min)"),
+    ("dcx2", "Hosté neprohrají za 60 min (X2)", "Výsledek (60 min)"),
+    ("ml_home", "Vítěz zápasu: domácí (vč. prodloužení)", "Vítěz zápasu"),
+    ("ml_away", "Vítěz zápasu: hosté (vč. prodloužení)", "Vítěz zápasu"),
+] + [(f"{k}{str(l).replace('.', '')}", f"{n} {l} gólu", "Góly")
+     for l in HOCKEY_LINES for k, n in (("over", "Over"), ("under", "Under"))] + [
+    ("btts_yes", "Oba týmy skórují", "Góly"),
+]
+
+
+def hockey_pred(lh, la):
+    m = score_matrix(lh, la, rho=0.0)
+    p = dict.fromkeys(("home", "draw", "away"), 0.0)
+    tot = {}
+    btts = 0.0
+    for i, row in enumerate(m):
+        for j, v in enumerate(row):
+            p["home" if i > j else ("draw" if i == j else "away")] += v
+            tot[i + j] = tot.get(i + j, 0.0) + v
+            if i and j:
+                btts += v
+    for l in HOCKEY_LINES:
+        o = sum(v for t, v in tot.items() if t > l)
+        p[f"over{str(l).replace('.', '')}"] = o
+        p[f"under{str(l).replace('.', '')}"] = 1 - o
+    p["btts_yes"] = btts
+    p["dc1x"] = p["home"] + p["draw"]
+    p["dcx2"] = p["draw"] + p["away"]
+    dec = p["home"] + p["away"]
+    p["ml_home"] = p["home"] + p["draw"] * (p["home"] / dec)
+    p["ml_away"] = 1 - p["ml_home"]
+    # rozdělení celkového počtu gólů: nejpravděpodobnější a očekávaný počet
+    return {"xg": (lh, la), "p": p, "extra": [], "counts": {}, "market_list": HOCKEY_MARKETS}
+
+
+def hockey_stats(model, team, target):
+    h = model["hist"].get(team, [])
+    l5, l10 = h[-5:], h[-10:]
+    n10 = max(len(l10), 1)
+    pct = lambda c: round(sum(1 for x in l10 if c(x)) / n10, 2)
+    form = "".join("V" if x["gf"] > x["ga"] else "P" for x in l5)  # hokej nemá remízy po prodloužení
+    return {"form": form, "points5": None, "gf10": _avg([x["gf"] for x in l10]),
+            "ga10": _avg([x["ga"] for x in l10]), "cs10": pct(lambda x: x["ga"] == 0),
+            "fts10": pct(lambda x: x["gf"] == 0), "over25_10": None, "btts10": pct(lambda x: x["gf"] > 0 and x["ga"] > 0),
+            "over55_10": pct(lambda x: x["gf"] + x["ga"] >= 6), "tot10": _avg([x["gf"] + x["ga"] for x in l10]),
+            "rest_days": (target - h[-1]["date"]).days if h else None, "games": len(h), "n10": len(l10),
+            "league": "Extraliga"}
+
+
+def hockey_matches(target, today):
+    matches, events, notes = load_hockey(today)
+    day = []
+    for e in events:
+        loc = prague_dt(e["utc"])
+        if loc.date() == target:
+            day.append((loc, e))
+    if not day:
+        return [], 0, notes
+    model = hockey_model(matches, today)
+    out, skipped = [], 0
+    for loc, e in sorted(day, key=lambda x: x[0]):
+        home, away = e["home"], e["away"]
+        ok = (model and home in model["att"] and away in model["att"]
+              and model["games"][home] >= MIN_GAMES and model["games"][away] >= MIN_GAMES)
+        if not ok:
+            skipped += 1
+            continue
+        lh = model["avg_h"] * model["att"][home] * model["def"][away]
+        la = model["avg_a"] * model["att"][away] * model["def"][home]
+        pred = hockey_pred(lh, la)
+        out.append({"league": HOCKEY_NAME, "time": loc.strftime("%H:%M"), "home": home, "away": away,
+                    "xg": [round(lh, 2), round(la, 2)], "markets": evaluate(pred, {}), "has_odds": False,
+                    "counts": {"goals": round(lh + la, 2)}, "no_odds_note": True,
+                    "stats": {"home": hockey_stats(model, home, target), "away": hockey_stats(model, away, target)},
+                    "motivation": None})
+    if skipped:
+        notes.append(f"Hokej: {skipped} zápasů vynecháno (málo odehraných zápasů týmu v uložené historii).")
+    if model is None:
+        notes.append("Hokej: zatím je uloženo méně než 30 odehraných zápasů, model nejde spočítat. "
+                     "Historie se při každém spuštění doplňuje.")
+    return out, skipped, notes
+
+
 # ------------------------------------------------------------- hlavní API ---
 _models = {}
 _lock = threading.Lock()
@@ -919,9 +1125,16 @@ def tips_for(target):
     out += cup_out
     skipped += cup_skipped
     notes += cup_notes
+    try:
+        h_out, h_skipped, h_notes = hockey_matches(target, today)
+    except Exception as e:  # noqa - hokej nesmí shodit fotbal
+        h_out, h_skipped, h_notes = [], 0, [f"Hokej: chyba při zpracování ({type(e).__name__})."]
+    out += h_out
+    skipped += h_skipped
+    notes += h_notes
 
     out.sort(key=lambda m: m["time"])
-    order = list(LEAGUES.values()) + list(CUPS.values())
+    order = list(LEAGUES.values()) + list(CUPS.values()) + [HOCKEY_NAME]
     res = {"matches": out, "skipped": skipped, "date": target.isoformat(), "notes": notes, "diag": diag,
            "competitions": [c for c in order if any(m["league"] == c for m in out)]}
     if not out:
@@ -1451,6 +1664,8 @@ const CMP = [
   ['Čisté konto', 'cs10', 'pct', 'hi'],
   ['Over 2.5 gólu', 'over25_10', 'pct', null],
   ['Oba týmy skórují', 'btts10', 'pct', null],
+  ['Over 5.5 gólu', 'over55_10', 'pct', null],
+  ['Gólů v zápase celkem', 'tot10', 'num', null],
   ['Žluté karty', 'yc10', 'num', null],
   ['Rohy (zápasy týmu)', 'cor10', 'num', null],
   ['Rohy soupeřů proti němu', 'cora10', 'num', null],
@@ -1528,6 +1743,7 @@ function cardHtml(m, min){
 
   let meta = '';
   if(m.xg) meta += '<span class="pill">Očekávané góly <b>' + m.xg[0] + ' : ' + m.xg[1] + '</b></span>';
+  if(m.counts && m.counts.goals != null) meta += '<span class="pill">Očekávaný počet gólů <b>≈ ' + m.counts.goals + '</b></span>';
   if(m.counts && m.counts.cards != null) meta += '<span class="pill">Žluté karty <b>≈ ' + m.counts.cards + '</b></span>';
   if(m.counts && m.counts.corners != null) meta += '<span class="pill">Rohy <b>≈ ' + m.counts.corners + '</b></span>';
   if(m.counts && m.counts.fouls != null) meta += '<span class="pill">Fauly <b>≈ ' + m.counts.fouls + '</b></span>';
