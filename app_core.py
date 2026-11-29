@@ -35,7 +35,7 @@ from datetime import datetime, date, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 BASE = "https://www.football-data.co.uk"
-APP_VERSION = "1.6.0"
+APP_VERSION = "1.7.0"
 DATA_DIR = os.environ.get("SAZKOVY_DATA") or os.path.dirname(os.path.abspath(__file__))
 CACHE_DIR = os.path.join(DATA_DIR, "cache")
 CONFIG_PATH = os.path.join(DATA_DIR, "config.json")
@@ -374,9 +374,18 @@ def motivation(table, team, div):
 
 def pred_from_xg(lh, la):
     m = score_matrix(lh, la)
-    p = dict.fromkeys(("home", "draw", "away", "over15", "over25", "over35", "btts_yes"), 0.0)
+    p = dict.fromkeys(("home", "draw", "away", "over15", "over25", "over35", "btts_yes",
+                       "h_o05", "h_o15", "a_o05", "a_o15", "h_m15", "a_m15", "h_wtn", "a_wtn"), 0.0)
     for i, row in enumerate(m):
         for j, v in enumerate(row):
+            if i >= 1: p["h_o05"] += v
+            if i >= 2: p["h_o15"] += v
+            if j >= 1: p["a_o05"] += v
+            if j >= 2: p["a_o15"] += v
+            if i - j >= 2: p["h_m15"] += v      # domácí vyhrají aspoň o 2
+            if j - i >= 2: p["a_m15"] += v      # hosté vyhrají aspoň o 2
+            if i >= 1 and j == 0: p["h_wtn"] += v   # domácí vyhrají bez obdrženého gólu
+            if j >= 1 and i == 0: p["a_wtn"] += v
             if i > j:
                 p["home"] += v
             elif i == j:
@@ -398,6 +407,11 @@ def pred_from_xg(lh, la):
     p["dc1x"] = p["home"] + p["draw"]
     p["dcx2"] = p["draw"] + p["away"]
     p["dc12"] = p["home"] + p["away"]
+    dec = p["home"] + p["away"]
+    p["dnb_home"] = p["home"] / dec
+    p["dnb_away"] = p["away"] / dec
+    p["ah_h_p15"] = 1 - p["a_m15"]   # domácí s handicapem +1.5 (neprohrají o 2 a více)
+    p["ah_a_p15"] = 1 - p["h_m15"]   # hosté s handicapem +1.5
     return {"xg": (lh, la), "p": p, "extra": [], "counts": {}}
 
 
@@ -472,6 +486,21 @@ def get_ou(row):
     return None
 
 
+def get_best(row):
+    """Nejvyšší kurz mezi sázkovkami (sloupce Max*), pokud je ve zdroji."""
+    out = {}
+    for pre in ("Max", "BbMx"):
+        for key, col in (("home", "H"), ("draw", "D"), ("away", "A")):
+            v = _f(row.get(pre + col))
+            if v and key not in out:
+                out[key] = v
+        for key, col in (("over25", ">2.5"), ("under25", "<2.5")):
+            v = _f(row.get(pre + col))
+            if v and key not in out:
+                out[key] = v
+    return out
+
+
 def fair_probs(odds):
     inv = {k: 1 / v for k, v in odds.items()}
     s = sum(inv.values())
@@ -493,6 +522,18 @@ MARKETS = [  # (klíč, popis, skupina)
     ("under35", "Under 3.5 gólu", "Góly"),
     ("btts_yes", "Oba týmy skórují", "Góly"),
     ("btts_no", "Aspoň jeden neskóruje", "Góly"),
+    ("dnb_home", "Domácí, remíza vrací sázku", "Sázka bez remízy"),
+    ("dnb_away", "Hosté, remíza vrací sázku", "Sázka bez remízy"),
+    ("h_o05", "Domácí dají aspoň 1 gól", "Góly týmů"),
+    ("h_o15", "Domácí dají aspoň 2 góly", "Góly týmů"),
+    ("a_o05", "Hosté dají aspoň 1 gól", "Góly týmů"),
+    ("a_o15", "Hosté dají aspoň 2 góly", "Góly týmů"),
+    ("h_wtn", "Domácí vyhrají a neinkasují", "Góly týmů"),
+    ("a_wtn", "Hosté vyhrají a neinkasují", "Góly týmů"),
+    ("ah_h_p15", "Domácí s handicapem +1,5", "Handicap"),
+    ("ah_a_p15", "Hosté s handicapem +1,5", "Handicap"),
+    ("h_m15", "Domácí s handicapem −1,5 (výhra o 2+)", "Handicap"),
+    ("a_m15", "Hosté s handicapem −1,5 (výhra o 2+)", "Handicap"),
 ]
 LABELS = {k: label for k, label, _ in MARKETS}
 
@@ -511,6 +552,7 @@ def evaluate(pred, row, mw=MARKET_WEIGHT):
         fair.update(fair_probs(o1))
     if ou:
         fair.update(fair_probs(ou))
+    best = get_best(row)
 
     items = [(k, label, group, pred["p"][k]) for k, label, group in pred.get("market_list", MARKETS)] + list(pred.get("extra", []))
     markets = []
@@ -522,11 +564,12 @@ def evaluate(pred, row, mw=MARKET_WEIGHT):
             used = prob
             if key in fair:
                 used = (1 - mw) * prob + mw * fair[key]
-            o = odds[key]
+            o = max(odds[key], best.get(key, 0))   # počítáme s nejlepším kurzem, který na trhu je
             ev = used * o - 1
             kelly = max(0.0, ev / (o - 1))
             item.update({
                 "odds": round(o, 2),
+                "odds_avg": round(odds[key], 2),
                 "market": round(fair.get(key, 0), 4),
                 "used": round(used, 4),
                 "ev": round(ev, 4),
@@ -1521,6 +1564,10 @@ HTML = r"""<!doctype html>
       <label class="lbl">Adresa aktualizací (odkaz na version.json)
         <input class="field" type="text" id="updUrl" placeholder="https://raw.githubusercontent.com/…/version.json"></label>
     </div>
+    <div class="grid2">
+      <label class="lbl">Můj bank v Kč (u tipů pak uvidíš vklad v korunách, zůstává jen v tomto zařízení)
+        <input class="field" type="number" min="0" step="100" id="bank" placeholder="např. 5000"></label>
+    </div>
     <button class="btn fill" onclick="saveSettings()">Uložit nastavení</button> <span id="setMsg" class="dim"></span>
   </section>
 
@@ -1532,6 +1579,7 @@ HTML = r"""<!doctype html>
       </div>
       <div class="filters">
         <div class="fg"><span class="fl">Kurz nejvýš</span><div class="chips" id="fMax" role="group" aria-label="Nejvyšší kurz"></div></div>
+        <div class="fg"><span class="fl" title="Spojí 2 až 4 tipy z různých zápasů tak, aby celkový kurz dosáhl zvolené hodnoty">Tiket na kurz</span><div class="chips" id="fTgt" role="group" aria-label="Cílový kurz tiketu"></div></div>
         <div class="fg"><span class="fl" title="Výhoda (EV) je očekávaný zisk na 1 Kč sázky, pokud má model pravdu">Výhoda aspoň</span><div class="chips" id="fEv" role="group" aria-label="Minimální výhoda"></div></div>
       </div>
     </div>
@@ -1566,13 +1614,15 @@ const TOKEN = '__TOKEN__';
 const ICON_WARN = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>';
 const CHEV = '<svg class="chev" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>';
 let DATA = null, CFG = {};
-const S = {view: 'tips', tab: 'all', maxo: 1.5, minev: 0.03, open: new Set()};
+const S = {view: 'tips', tab: 'all', maxo: 1.5, minev: 0.03, tgt: 2, bank: 0, open: new Set()};
 try{
   const p = JSON.parse(localStorage.getItem('prefs') || '{}');
   if(typeof p.maxo === 'number') S.maxo = p.maxo;
   if(typeof p.minev === 'number') S.minev = p.minev;
+  if(typeof p.tgt === 'number') S.tgt = p.tgt;
+  if(typeof p.bank === 'number') S.bank = p.bank;
 }catch(e){}
-function savePrefs(){ try{ localStorage.setItem('prefs', JSON.stringify({maxo: S.maxo, minev: S.minev})); }catch(e){} }
+function savePrefs(){ try{ localStorage.setItem('prefs', JSON.stringify({maxo: S.maxo, minev: S.minev, tgt: S.tgt, bank: S.bank})); }catch(e){} }
 
 async function api(path, body){
   const opt = {headers: {'X-Token': TOKEN}};
@@ -1593,15 +1643,19 @@ function toggleSettings(){ const s = $('#settings'); s.hidden = !s.hidden; }
 function applyCfg(){
   $('#ver').textContent = 'verze ' + CFG.version;
   $('#updUrl').value = CFG.update_url || '';
+  if(S.bank) $('#bank').value = S.bank;
   $('#oddsKey').placeholder = CFG.odds_key_set ? 'uloženo (…' + CFG.odds_key_hint + '), nech prázdné pro zachování' : 'vlož klíč z the-odds-api.com';
 }
 async function saveSettings(){
+  const bk = parseFloat($('#bank').value);
+  S.bank = bk > 0 ? Math.round(bk) : 0; savePrefs();
   const body = {update_url: $('#updUrl').value.trim()};
   const k = $('#oddsKey').value.trim();
   if(k) body.odds_key = k;
   const r = await api('/api/settings', body);
   $('#setMsg').textContent = r.error ? r.error : 'Uloženo.';
   if(r.error) return;
+  render();
   $('#oddsKey').value = '';
   CFG = await api('/api/settings'); applyCfg();
   if(k) load();
@@ -1659,11 +1713,46 @@ function candsOf(m){
   if(!S.maxo) return [];
   return m.markets.filter(x => x.odds === null && x.fair && x.fair <= S.maxo && x.model >= 0.7).sort((a, b) => b.model - a.model).slice(0, 4);
 }
+function stakeSub(st){
+  if(!st) return 'vklad';
+  if(!S.bank) return 'vklad z banku';
+  const kc = Math.max(10, Math.round(S.bank * st / 100 / 10) * 10);
+  return 'vklad, asi ' + kc + ' Kč';
+}
 function allTips(){
   const out = [];
   DATA.matches.forEach((m, i) => tipsOf(m).forEach(t => out.push({m, i, t})));
   out.sort((a, b) => (a.t.suspicious - b.t.suspicious) || (b.t.ev - a.t.ev));
   return out;
+}
+function buildTickets(tips){
+  if(!S.tgt) return [];
+  const pool = tips.filter(x => !x.t.suspicious).slice(0, 14);
+  const out = [];
+  const rec = (start, legs, o, p) => {
+    if(legs.length >= 2 && o >= S.tgt && p * o - 1 > 0) out.push({legs: legs.slice(), o, p, ev: p * o - 1});
+    if(legs.length === 4) return;
+    for(let k = start; k < pool.length; k++){
+      const x = pool[k];
+      if(legs.some(l => l.i === x.i)) continue;
+      legs.push(x); rec(k + 1, legs, o * x.t.odds, p * (x.t.used || x.t.model)); legs.pop();
+    }
+  };
+  rec(0, [], 1, 1);
+  out.sort((a, b) => b.p - a.p);
+  const res = [];
+  out.forEach(t => { if(res.length < 3 && !res.some(r => r.legs.length === t.legs.length && r.legs.every(l => t.legs.includes(l)))) res.push(t); });
+  return res;
+}
+function ticketHtml(t){
+  const st = Math.min(2, 25 * t.ev / (t.o - 1));
+  return '<div class="row"><div class="det" style="border-top:0">' + t.legs.map(l =>
+    '<div class="tipc"><span class="ycard"></span><div class="tx"><b>' + esc(l.t.label) + '</b><span>' + esc(l.m.home) + ' – ' + esc(l.m.away) + ', ' + esc(l.m.time) + '</span></div>' +
+    '<div class="fig"><b>' + fx(l.t.odds, 2) + '</b><small>kurz</small></div></div>').join('') +
+    '<div class="figs" style="margin-top:10px"><div class="box"><b>' + fx(t.o, 2) + '</b><small>celkový kurz</small></div>' +
+    '<div class="box"><b>' + pct(t.p) + '</b><small>šance, že projde celý</small></div>' +
+    '<div class="box"><b>+' + fx(t.ev * 100) + ' %</b><small>výhoda</small></div>' +
+    '<div class="box"><b>' + fx(st) + ' %</b><small>' + stakeSub(st) + '</small></div></div></div></div>';
 }
 function allCands(){
   const out = [];
@@ -1755,9 +1844,9 @@ function figsHtml(m){
 
 function tipLines(tips){
   return tips.map(t => '<div class="tipc"><span class="ycard' + (t.suspicious ? ' s' : '') + '"></span><div class="tx"><b>' + esc(t.label) + '</b><span>' +
-    (t.suspicious ? 'Výhoda vypadá podezřele vysoká, model nejspíš něco neví (sestava, zranění). Ověř to.' : 'Při kurzu ' + fx(t.odds, 2) + ' model čeká výhodu ' + fx(t.ev * 100) + ' %.') +
+    (t.suspicious ? 'Výhoda vypadá podezřele vysoká, model nejspíš něco neví (sestava, zranění). Ověř to.' : 'Při kurzu ' + fx(t.odds, 2) + ' model čeká výhodu ' + fx(t.ev * 100) + ' %.' + (t.odds_avg && t.odds_avg < t.odds ? ' Je to nejvyšší kurz na trhu, průměr je ' + fx(t.odds_avg, 2) + '.' : '')) +
     '</span></div><div class="fig"><b>' + fx(t.odds, 2) + '</b><small>kurz</small></div>' +
-    (t.stake ? '<div class="fig"><b>' + fx(t.stake) + ' %</b><small>vklad z banku</small></div>' : '') + '</div>').join('');
+    (t.stake ? '<div class="fig"><b>' + fx(t.stake) + ' %</b><small>' + stakeSub(t.stake) + '</small></div>' : '') + '</div>').join('');
 }
 function candLines(cs){
   return cs.map(c => '<div class="cand"><span>' + esc(c.label) + '</span><span><b>' + pct(c.model) + '</b> pravděpodobnost, férový kurz ' + fx(c.fair, 2) +
@@ -1792,7 +1881,7 @@ function tipRow(x){
     '<span class="what"><b>' + esc(t.label) + '</b><span>' + esc(m.home) + ' – ' + esc(m.away) + '</span><span>' + esc(m.time) + '</span><span>' + esc(m.league) + '</span></span>' +
     '<span class="fig"><b>' + fx(t.odds, 2) + '</b><small>kurz</small></span>' +
     '<span class="fig ev"><b>+' + fx(t.ev * 100) + ' %</b><small>výhoda</small></span>' +
-    '<span class="fig st"><b>' + (t.stake ? fx(t.stake) + ' %' : '–') + '</b><small>vklad</small></span>' + CHEV +
+    '<span class="fig st"><b>' + (t.stake ? fx(t.stake) + ' %' : '–') + '</b><small>' + stakeSub(t.stake) + '</small></span>' + CHEV +
     (t.suspicious ? '<span class="warnline">Podezřele vysoká výhoda, ověř sestavy a zranění.</span>' : '') + '</button>' +
     '<div class="body"' + (open ? '' : ' hidden') + '>' + (open ? detailHtml(m) : '') + '</div></article>';
 }
@@ -1814,6 +1903,7 @@ function chips(el, opts, cur, onpick){
 function drawControls(){
   chips('#fMax', [[1.3, '1,30'], [1.5, '1,50'], [1.8, '1,80'], [0, 'bez limitu']], S.maxo, v => { S.maxo = v; savePrefs(); render(); });
   chips('#fEv', [[0, 'jakákoli'], [0.03, '3 %'], [0.05, '5 %'], [0.08, '8 %']], S.minev, v => { S.minev = v; savePrefs(); render(); });
+  chips('#fTgt', [[0, 'ne'], [2, '2,00'], [3, '3,00'], [5, '5,00']], S.tgt, v => { S.tgt = v; savePrefs(); render(); });
   $('#vTips').classList.toggle('on', S.view === 'tips');
   $('#vMatches').classList.toggle('on', S.view === 'matches');
 }
@@ -1895,6 +1985,12 @@ function render(){
         (S.maxo ? '<button class="btn" data-set="maxo" data-v="0">Zrušit limit kurzu</button>' : '') +
         (S.minev > 0 ? '<button class="btn" data-set="minev" data-v="0">Nechtít žádnou výhodu</button>' : '') +
         '<button class="btn" data-go="matches">Projít všechny zápasy</button></div>';
+    }
+    const tk = tips.length >= 2 ? buildTickets(tips) : [];
+    if(S.tgt && tips.length >= 2){
+      h += '<div class="sect"><div class="h2">Tiket na kurz kolem ' + fx(S.tgt, 2) + '</div>' + (tk.length ?
+        '<p class="lead">Spojené tipy z různých zápasů, seřazené podle šance, že projdou. Každá další sázka v tiketu šanci snižuje, vsázej méně než u jednotlivých tipů.</p><div class="list">' + tk.map(ticketHtml).join('') + '</div>' :
+        '<p class="lead">Z dnešních tipů se kurz ' + fx(S.tgt, 2) + ' s kladnou výhodou složit nedá.</p>') + '</div>';
     }
     if(cands.length){
       h += '<div class="sect"><div class="h2">Jistější sázky bez kurzu od sázkovky</div><p class="lead">Model u nich vidí aspoň 70 % šanci. Kurz ještě nemáme, zjisti ho u své sázkovky.</p><div class="list">' +
