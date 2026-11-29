@@ -1,6 +1,6 @@
 {
-  "version": "1.4.2",
+  "version": "1.5.0",
   "url": "https://raw.githubusercontent.com/patrisproky-blip/sazkovy-skener/main/app_core.py",
-  "sha256": "cb28a678dc0c4af2760a1f0f8d901c2b81eb929c6480f1840c00bd6b9e05f441",
-  "notes": "Diagnostika hokeje v technických podrobnostech"
+  "sha256": "f903e6495f606ea49644684e1429e5d4f500f8b6254e40802db5724fe99258d4",
+  "notes": "Filtr Max. kurz (výchozí 1.50) a jistější sázky bez kurzu"
 }

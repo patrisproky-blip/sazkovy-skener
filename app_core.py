@@ -35,7 +35,7 @@ from datetime import datetime, date, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 BASE = "https://www.football-data.co.uk"
-APP_VERSION = "1.4.2"
+APP_VERSION = "1.5.0"
 DATA_DIR = os.environ.get("SAZKOVY_DATA") or os.path.dirname(os.path.abspath(__file__))
 CACHE_DIR = os.path.join(DATA_DIR, "cache")
 CONFIG_PATH = os.path.join(DATA_DIR, "config.json")
@@ -1479,6 +1479,9 @@ HTML = r"""<!doctype html>
   @keyframes sh{to{background-position:-200% 0}}
   .diag{white-space:pre-wrap;word-break:break-word;font:12px/1.55 ui-monospace,Consolas,"Cascadia Mono",monospace;
     background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:10px 12px;color:var(--mut);margin:10px 0}
+  .cands{margin:10px 0;font-size:13px}
+  .cand{display:flex;justify-content:space-between;gap:10px;padding:6px 0;border-top:1px solid var(--line);color:var(--mut)}
+  .cand b{color:var(--txt)}
   .help{color:var(--mut);font-size:13px;margin-top:24px}
   .help summary{cursor:pointer;color:var(--acc);font-weight:600}
   .help ul{margin:10px 0 0;padding-left:20px}
@@ -1539,6 +1542,15 @@ HTML = r"""<!doctype html>
             <option value="0.03" selected>3 %</option>
             <option value="0.05">5 %</option>
             <option value="0.08">8 %</option>
+          </select>
+        </label>
+        <label class="mini">Max. kurz
+          <select class="field" id="maxOdds" onchange="render()">
+            <option value="0">bez limitu</option>
+            <option value="1.3">1.30</option>
+            <option value="1.5" selected>1.50</option>
+            <option value="1.8">1.80</option>
+            <option value="2.2">2.20</option>
           </select>
         </label>
         <label class="mini">Řadit
@@ -1660,8 +1672,17 @@ async function load(){
 }
 
 /* ---- vykreslení */
+function maxO(){ const v = parseFloat(($('#maxOdds') || {}).value); return v > 0 ? v : 0; }
 function bestEv(m, min){
-  return m.markets.filter(x => x.ev !== null && x.ev >= min).sort((a, b) => b.ev - a.ev);
+  const mo = maxO();
+  return m.markets.filter(x => x.ev !== null && x.ev >= min && (!mo || x.odds <= mo)).sort((a, b) => b.ev - a.ev);
+}
+// trhy bez kurzu od sázkovky, kde model vidí vysokou pravděpodobnost (férový kurz pod limitem)
+function candidates(m){
+  const mo = maxO();
+  if(!mo) return [];
+  return m.markets.filter(x => x.odds === null && x.fair && x.fair <= mo && x.model >= 0.7)
+    .sort((a, b) => b.model - a.model).slice(0, 4);
 }
 function formHtml(f){return (f || '').split('').map(c => '<span class="f f' + c + '">' + c + '</span>').join('') || '–';}
 function levelCls(l){return l === 'vysoká' ? 'lv-hi' : (l === 'střední' ? 'lv-mid' : 'lv-lo');}
@@ -1764,6 +1785,11 @@ function cardHtml(m, min){
     esc(t.label) + (t.suspicious ? ' ⚠' : '') + '</div><div class="ts"><b>@ ' + t.odds.toFixed(2) + '</b> · EV +' + (t.ev * 100).toFixed(1) + ' %' +
     (t.stake ? ' · vsadit ' + t.stake + ' % banku' : '') + (t.suspicious ? ' · podezřele vysoké' : '') + '</div></div>').join('') + '</div>' : '';
 
+  const cands = candidates(m);
+  const candHtml = cands.length ? '<div class="cands"><div class="sec">Jistější sázky bez kurzu od sázkovky</div>' + cands.map(c =>
+    '<div class="cand"><span>' + esc(c.label) + '</span><span><b>' + pct(c.model) + '</b> · férový kurz ' + c.fair.toFixed(2) +
+    ' · vyplatí se od kurzu ' + (c.fair * 1.05).toFixed(2) + '</span></div>').join('') + '</div>' : '';
+
   return '<article class="card' + cls + '">' +
     '<div class="ch"><span class="lg">' + esc(m.league) + '</span><span class="time">' + esc(m.time) + '</span></div>' +
     '<div class="vs"><div class="tm">' + esc(m.home) + '</div><div class="vsx">vs</div><div class="tm away">' + esc(m.away) + '</div></div>' +
@@ -1772,7 +1798,7 @@ function cardHtml(m, min){
     '<div class="plg"><span><i class="d c1"></i><em>' + esc(m.home) + '</em> <b>' + pct(h.model) + '</b></span>' +
     '<span><i class="d cx"></i>Remíza <b>' + pct(d.model) + '</b></span>' +
     '<span><em>' + esc(m.away) + '</em> <b>' + pct(a.model) + '</b><i class="d c2"></i></span></div>' +
-    tipsHtml + cmpHtml(m) + motsHtml(m) +
+    tipsHtml + candHtml + cmpHtml(m) + motsHtml(m) +
     '<details class="more"><summary>Všechny trhy</summary>' + marketsTable(m) + '</details>' +
     '</article>';
 }
@@ -1851,7 +1877,7 @@ function render(){
   renderTabs(all, min);
 
   let ms = TAB === 'all' ? all.slice() : all.filter(m => m.league === TAB);
-  if(only) ms = ms.filter(m => bestEv(m, min).length);
+  if(only) ms = ms.filter(m => bestEv(m, min).length || candidates(m).length);
   if($('#sortBy').value === 'best'){
     ms.sort((a, b) => {
       const ea = (bestEv(a, min)[0] || {ev: -9}).ev, eb = (bestEv(b, min)[0] || {ev: -9}).ev;
