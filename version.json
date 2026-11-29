@@ -1,6 +1,6 @@
 {
-  "version": "1.5.0",
+  "version": "1.6.0",
   "url": "https://raw.githubusercontent.com/patrisproky-blip/sazkovy-skener/main/app_core.py",
-  "sha256": "f903e6495f606ea49644684e1429e5d4f500f8b6254e40802db5724fe99258d4",
-  "notes": "Filtr Max. kurz (výchozí 1.50) a jistější sázky bez kurzu"
+  "sha256": "7676fe1aba91b48a7902cc74d3232f11a09963661f8021fa5274306b8b3637ec",
+  "notes": "Nový přehlednější vzhled: seznam tipů, rozbalovací zápasy, jednodušší filtry"
 }

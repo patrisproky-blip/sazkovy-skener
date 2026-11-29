@@ -35,7 +35,7 @@ from datetime import datetime, date, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 BASE = "https://www.football-data.co.uk"
-APP_VERSION = "1.5.0"
+APP_VERSION = "1.6.0"
 DATA_DIR = os.environ.get("SAZKOVY_DATA") or os.path.dirname(os.path.abspath(__file__))
 CACHE_DIR = os.path.join(DATA_DIR, "cache")
 CONFIG_PATH = os.path.join(DATA_DIR, "config.json")
@@ -1278,320 +1278,301 @@ HTML = r"""<!doctype html>
   try{ const t = localStorage.getItem('theme'); if(t) document.documentElement.setAttribute('data-theme', t); }catch(e){}
 </script>
 <style>
+  /* Návrh: hřiště v noci, křída a žlutá karta jako značka tipu. Tým domácích = tyrkys, hosté = oranžová. */
   :root{
     color-scheme:dark;
-    --bg:#0a0e14; --panel:#121923; --panel2:#0e151d; --line:#1e2937; --line2:#2b3b4f;
-    --txt:#e9eff6; --mut:#8c9bb0; --faint:#5f6f84;
-    --acc:#5ea1ff; --acc-ink:#06101d; --ok:#35d39a; --warn:#f6bf4a; --bad:#f4726b;
-    --c1:#4f8df7; --cx:#7b8798; --c2:#f59e42;
-    --shadow:0 1px 0 rgba(255,255,255,.03) inset, 0 10px 28px rgba(0,0,0,.30);
-    --glass:rgba(10,14,20,.84);
+    --bg:#0c1915; --surface:#12241f; --raise:#183029; --line:#25423a; --line2:#35574b;
+    --txt:#e9f1ec; --mut:#9ab1a6; --faint:#6f887d;
+    --ink:#0c1915;
+    --yellow:#f3d54a; --yellow-ink:#2b2400; --red:#ec6a55; --ok:#7bd9a0;
+    --home:#6cc7b3; --draw:#4b665b; --away:#f09b6c;
+    --stripe:rgba(255,255,255,.028);
+    --display:Bahnschrift,"Segoe UI Variable Display","Segoe UI",system-ui,sans-serif;
+    --body:"Segoe UI Variable Text","Segoe UI",system-ui,-apple-system,Roboto,sans-serif;
   }
   @media (prefers-color-scheme: light){
     :root:not([data-theme="dark"]){
       color-scheme:light;
-      --bg:#f3f5f9; --panel:#ffffff; --panel2:#f5f7fb; --line:#e3e8f0; --line2:#d0d9e6;
-      --txt:#0f1b2d; --mut:#5b6b82; --faint:#8a97ab;
-      --acc:#2563eb; --acc-ink:#ffffff; --ok:#0f9d6b; --warn:#b7791f; --bad:#d64545;
-      --c1:#2f6fed; --cx:#94a3b8; --c2:#ea7a1a;
-      --shadow:0 1px 2px rgba(15,27,45,.06), 0 10px 28px rgba(15,27,45,.07);
-      --glass:rgba(243,245,249,.86);
+      --bg:#edf2ee; --surface:#ffffff; --raise:#f4f8f5; --line:#d8e2db; --line2:#bccbc2;
+      --txt:#12251e; --mut:#4d645a; --faint:#7b9087; --ink:#ffffff;
+      --yellow:#f0c928; --yellow-ink:#2b2400; --red:#c4412c; --ok:#14794a;
+      --home:#12806b; --draw:#b5c2ba; --away:#c9631f; --stripe:rgba(18,80,50,.035);
     }
   }
   :root[data-theme="light"]{
     color-scheme:light;
-    --bg:#f3f5f9; --panel:#ffffff; --panel2:#f5f7fb; --line:#e3e8f0; --line2:#d0d9e6;
-    --txt:#0f1b2d; --mut:#5b6b82; --faint:#8a97ab;
-    --acc:#2563eb; --acc-ink:#ffffff; --ok:#0f9d6b; --warn:#b7791f; --bad:#d64545;
-    --c1:#2f6fed; --cx:#94a3b8; --c2:#ea7a1a;
-    --shadow:0 1px 2px rgba(15,27,45,.06), 0 10px 28px rgba(15,27,45,.07);
-    --glass:rgba(243,245,249,.86);
+    --bg:#edf2ee; --surface:#ffffff; --raise:#f4f8f5; --line:#d8e2db; --line2:#bccbc2;
+    --txt:#12251e; --mut:#4d645a; --faint:#7b9087; --ink:#ffffff;
+    --yellow:#f0c928; --yellow-ink:#2b2400; --red:#c4412c; --ok:#14794a;
+    --home:#12806b; --draw:#b5c2ba; --away:#c9631f; --stripe:rgba(18,80,50,.035);
   }
   *{box-sizing:border-box}
   [hidden]{display:none !important}
-  html{scroll-behavior:smooth}
-  body{margin:0;color:var(--txt);font:15px/1.5 "Segoe UI Variable Text","Segoe UI",system-ui,-apple-system,Roboto,sans-serif;
-    background:radial-gradient(900px 320px at 50% -120px, color-mix(in srgb, var(--acc) 14%, transparent), transparent), var(--bg);
-    background-attachment:fixed;-webkit-font-smoothing:antialiased}
-  .wrap{max-width:1040px;margin:0 auto;padding:20px 16px 64px}
+  body{margin:0;color:var(--txt);font:15px/1.5 var(--body);background:var(--bg);-webkit-font-smoothing:antialiased}
   button,input,select{font:inherit;color:inherit}
+  button{cursor:pointer}
   svg{flex:none}
+  :focus-visible{outline:2px solid var(--yellow);outline-offset:2px;border-radius:6px}
+  .wrap{max-width:980px;margin:0 auto;padding:0 16px}
 
-  /* ---- hlavička */
-  .app{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:16px}
-  .brand{display:flex;align-items:center;gap:12px}
-  .logo{width:42px;height:42px;border-radius:13px;display:grid;place-items:center;font-size:22px;
-    background:linear-gradient(135deg,var(--acc),color-mix(in srgb,var(--acc) 40%,#7c3aed));box-shadow:0 6px 18px color-mix(in srgb,var(--acc) 35%,transparent)}
-  h1{font-size:20px;line-height:1.2;margin:0;font-weight:700;letter-spacing:-.01em}
-  .sub{color:var(--mut);font-size:13px}
-  .actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
-  .vpill{color:var(--mut);font-size:12px;border:1px solid var(--line);border-radius:999px;padding:3px 10px;background:var(--panel)}
+  /* ---- horní lišta s travnatými pruhy */
+  .top{background:repeating-linear-gradient(90deg,var(--stripe) 0 64px,transparent 64px 128px),var(--surface);border-bottom:1px solid var(--line)}
+  .topin{display:flex;align-items:center;gap:14px 20px;flex-wrap:wrap;padding-top:12px;padding-bottom:12px}
+  .brand{display:flex;align-items:center;gap:10px;margin-right:auto}
+  .brand svg{color:var(--home)}
+  h1{margin:0;font:600 19px/1.1 var(--display);letter-spacing:.01em}
+  .ver{display:block;color:var(--faint);font-size:12px;margin-top:2px}
+  .daynav{display:flex;align-items:center;gap:6px}
+  .tools{display:flex;gap:6px}
+  .btn{display:inline-flex;align-items:center;gap:7px;background:var(--raise);border:1px solid var(--line);border-radius:9px;padding:7px 12px;
+    transition:border-color .12s,background .12s}
+  .btn:hover{border-color:var(--line2)}
+  .btn.fill{background:var(--txt);border-color:var(--txt);color:var(--bg);font-weight:600}
+  .btn.sq{padding:7px 9px}
+  .btn.on{background:var(--txt);border-color:var(--txt);color:var(--bg);font-weight:600}
+  .field{background:var(--raise);border:1px solid var(--line);border-radius:9px;padding:6px 9px;outline:none}
+  .field:focus{border-color:var(--line2)}
+  input[type=date]{min-width:140px}
 
-  .btn{display:inline-flex;align-items:center;gap:7px;background:var(--panel);border:1px solid var(--line);border-radius:10px;
-    padding:8px 13px;cursor:pointer;transition:border-color .15s,background .15s,transform .05s}
-  .btn:hover{border-color:var(--line2);background:var(--panel2)}
-  .btn:active{transform:translateY(1px)}
-  .btn.primary{background:var(--acc);border-color:var(--acc);color:var(--acc-ink);font-weight:600}
-  .btn.primary:hover{filter:brightness(1.08);background:var(--acc)}
-  .btn.icon{padding:8px 10px}
-  .field{background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:7px 10px;outline:none}
-  .field:focus{border-color:var(--acc)}
-
-  /* ---- panel nastavení + upozornění */
-  .panel{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:16px;margin-bottom:14px;box-shadow:var(--shadow)}
+  /* ---- upozornění a nastavení */
+  .notice{display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:10px 14px;border-radius:10px;border:1px solid var(--line);
+    background:var(--surface);margin:12px 0 0;font-size:14px}
+  .notice.warn{border-color:color-mix(in srgb,var(--yellow) 55%,var(--line));background:color-mix(in srgb,var(--yellow) 8%,var(--surface))}
+  .notice.warn svg{color:var(--yellow)}
+  .notice.upd{border-color:var(--home)}
+  .panel{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:16px;margin-top:12px}
   .grid2{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-bottom:12px}
   @media (max-width:700px){.grid2{grid-template-columns:1fr}}
   .lbl{display:block;color:var(--mut);font-size:13px}
   .lbl .field{display:block;width:100%;margin-top:6px}
-  .notice{display:flex;gap:10px;align-items:flex-start;padding:10px 14px;border-radius:12px;border:1px solid var(--line);
-    background:var(--panel);color:var(--mut);margin:0 0 10px;font-size:14px}
-  .notice.warn{border-color:color-mix(in srgb,var(--warn) 40%,var(--line));background:color-mix(in srgb,var(--warn) 8%,var(--panel))}
-  .notice.warn svg{color:var(--warn);margin-top:2px}
-  .notice.acc{border-color:color-mix(in srgb,var(--acc) 45%,var(--line));background:color-mix(in srgb,var(--acc) 9%,var(--panel));color:var(--txt)}
-  .notice .btn{margin-left:8px;padding:5px 12px}
+  .dim{color:var(--mut)}
 
-  /* ---- pevný panel: filtry + záložky */
-  .sticky{position:sticky;top:0;z-index:20;margin:0 -16px 6px;padding:8px 16px 6px;background:var(--glass);
-    backdrop-filter:saturate(1.4) blur(12px);-webkit-backdrop-filter:saturate(1.4) blur(12px)}
-  .toolbar{display:flex;flex-wrap:wrap;gap:10px 14px;align-items:center;justify-content:space-between;
-    background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:8px 10px}
-  .grp{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
-  .seg{display:inline-flex;background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:3px}
-  .seg button{background:transparent;border:0;border-radius:8px;padding:5px 12px;cursor:pointer;color:var(--mut)}
-  .seg button.on{background:var(--panel);color:var(--acc);font-weight:600;box-shadow:0 1px 3px rgba(0,0,0,.25)}
-  .mini{display:flex;align-items:center;gap:6px;color:var(--mut);font-size:13px}
-  .mini .field{padding:5px 8px}
-  .sw{display:flex;align-items:center;gap:8px;color:var(--mut);font-size:13px;cursor:pointer;user-select:none}
-  .sw input{position:absolute;opacity:0;pointer-events:none}
-  .sw .knob{width:34px;height:20px;border-radius:999px;background:var(--line2);position:relative;transition:background .15s}
-  .sw .knob::after{content:"";position:absolute;top:2px;left:2px;width:16px;height:16px;border-radius:50%;background:#fff;transition:transform .15s}
-  .sw input:checked + .knob{background:var(--acc)}
-  .sw input:checked + .knob::after{transform:translateX(14px)}
-  .tabs{display:flex;gap:6px;overflow-x:auto;padding:10px 0 4px;scrollbar-width:none}
+  /* ---- ovládání: pohled + filtry */
+  .bar{position:sticky;top:0;z-index:20;background:var(--bg);border-bottom:1px solid var(--line);margin:0 -16px;padding:10px 16px 0}
+  .barrow{display:flex;flex-wrap:wrap;gap:10px 24px;align-items:center;justify-content:space-between}
+  .views{display:flex;gap:2px;background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:3px}
+  .views button{background:transparent;border:0;border-radius:7px;padding:6px 16px;color:var(--mut);display:flex;gap:8px;align-items:center}
+  .views button.on{background:var(--txt);color:var(--bg);font-weight:600}
+  .n{font:600 12px var(--display);opacity:.8}
+  .filters{display:flex;flex-wrap:wrap;gap:8px 22px}
+  .fg{display:flex;align-items:center;gap:8px}
+  .fl{color:var(--mut);font-size:13px}
+  .chips{display:flex;gap:4px}
+  .chip{background:transparent;border:1px solid var(--line);border-radius:999px;padding:3px 11px;color:var(--mut);font-size:13px}
+  .chip:hover{border-color:var(--line2);color:var(--txt)}
+  .chip[aria-pressed=true]{background:var(--txt);border-color:var(--txt);color:var(--bg);font-weight:600}
+  .tabs{display:flex;gap:2px;overflow-x:auto;scrollbar-width:none;margin-top:8px}
   .tabs::-webkit-scrollbar{display:none}
-  .tab{flex:none;display:inline-flex;align-items:center;gap:7px;background:var(--panel);border:1px solid var(--line);border-radius:999px;
-    padding:6px 13px;cursor:pointer;color:var(--mut);white-space:nowrap;transition:all .15s}
-  .tab:hover{color:var(--txt);border-color:var(--line2)}
-  .tab.on{background:var(--acc);border-color:var(--acc);color:var(--acc-ink);font-weight:600}
-  .cnt{font-size:12px;opacity:.75}
-  .dot{font-size:11px;font-weight:700;border-radius:999px;padding:1px 7px;background:color-mix(in srgb,var(--ok) 20%,transparent);color:var(--ok)}
-  .tab.on .dot{background:rgba(255,255,255,.25);color:inherit}
+  .tab{flex:none;background:transparent;border:0;border-bottom:3px solid transparent;padding:8px 12px 7px;color:var(--mut);white-space:nowrap;display:flex;gap:7px;align-items:center}
+  .tab:hover{color:var(--txt)}
+  .tab.on{color:var(--txt);border-bottom-color:var(--yellow);font-weight:600}
+  .mark{display:inline-block;width:9px;height:13px;border-radius:2px;background:var(--yellow)}
 
-  /* ---- dlaždice */
-  .tiles{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin:14px 0}
-  @media (max-width:640px){.tiles{grid-template-columns:1fr 1fr}.tiles .tile:last-child{grid-column:1/-1}}
-  .tile{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:12px 16px;box-shadow:var(--shadow)}
-  .tile span{display:block;color:var(--faint);font-size:11.5px;text-transform:uppercase;letter-spacing:.07em}
-  .tile b{display:block;font-size:26px;line-height:1.2;font-weight:700;letter-spacing:-.02em;font-variant-numeric:tabular-nums}
-  .tile b.g{color:var(--ok)}
-  .tile small{display:block;color:var(--mut);font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-  .small{color:var(--faint);font-size:12px;margin:-4px 0 12px}
+  main{padding:18px 0 40px}
+  .h2{font:600 22px/1.2 var(--display);margin:4px 0 2px;letter-spacing:.01em}
+  .lead{color:var(--mut);margin:0 0 14px;font-size:14px}
+  .sect{margin-top:26px}
 
-  /* ---- karta zápasu */
-  .card{position:relative;background:var(--panel);border:1px solid var(--line);border-radius:18px;padding:18px;margin-bottom:14px;box-shadow:var(--shadow)}
-  .card.tip{border-color:color-mix(in srgb,var(--ok) 40%,var(--line))}
-  .card.tip::before,.card.warnc::before{content:"";position:absolute;left:0;top:18px;bottom:18px;width:3px;border-radius:0 3px 3px 0;background:var(--ok)}
-  .card.warnc{border-color:color-mix(in srgb,var(--warn) 40%,var(--line))}
-  .card.warnc::before{background:var(--warn)}
-  .ch{display:flex;justify-content:space-between;align-items:center;gap:10px}
-  .lg{font-size:12px;color:var(--mut);text-transform:uppercase;letter-spacing:.06em;font-weight:600}
-  .time{font-variant-numeric:tabular-nums;font-weight:600;font-size:13px;background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:2px 9px}
-  .vs{display:grid;grid-template-columns:1fr auto 1fr;gap:14px;align-items:center;margin:12px 0 8px}
-  .tm{font-size:20px;font-weight:700;line-height:1.2;letter-spacing:-.01em;overflow-wrap:anywhere}
-  .tm.away{text-align:right}
-  .vsx{color:var(--faint);font-size:12px;font-weight:600}
-  .meta{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:12px}
-  .pill{font-size:12px;color:var(--mut);background:var(--panel2);border:1px solid var(--line);border-radius:999px;padding:2px 10px}
-  .pill b{color:var(--txt);font-weight:600}
-  .pbar{display:flex;height:10px;gap:3px}
-  .pbar i{display:block;height:100%;border-radius:999px}
-  .c1{background:var(--c1)}.cx{background:var(--cx)}.c2{background:var(--c2)}
-  .plg{display:grid;grid-template-columns:1fr auto 1fr;gap:10px;font-size:13px;color:var(--mut);margin-top:8px}
-  .plg > span{display:flex;align-items:center;gap:6px;min-width:0}
-  .plg > span:last-child{justify-content:flex-end}
-  .plg em{font-style:normal;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-  .plg b{color:var(--txt);font-variant-numeric:tabular-nums}
-  .plg .d{width:8px;height:8px;border-radius:50%;flex:none}
+  /* ---- řádky: tipy i zápasy */
+  .list{display:flex;flex-direction:column;gap:8px}
+  .row{background:var(--surface);border:1px solid var(--line);border-radius:12px;overflow:hidden}
+  .row.open{border-color:var(--line2)}
+  .head{display:grid;align-items:center;gap:6px 16px;width:100%;text-align:left;background:transparent;border:0;padding:12px 14px}
+  .head:hover{background:var(--raise)}
+  .chev{color:var(--faint);transition:transform .15s}
+  .row.open .chev{transform:rotate(180deg)}
+  .ycard{display:block;width:16px;height:22px;border-radius:3px;background:var(--yellow);box-shadow:0 1px 0 rgba(0,0,0,.25);transform:rotate(-6deg)}
+  .ycard.s{background:var(--red)}
 
-  .tips{display:flex;flex-wrap:wrap;gap:8px;margin:14px 0 2px}
-  .tipchip{border:1px solid color-mix(in srgb,var(--ok) 45%,var(--line));background:color-mix(in srgb,var(--ok) 10%,var(--panel));border-radius:12px;padding:7px 12px}
-  .tipchip.s{border-color:color-mix(in srgb,var(--warn) 50%,var(--line));background:color-mix(in srgb,var(--warn) 10%,var(--panel))}
-  .tl{font-weight:600;font-size:14px}
-  .ts{font-size:12.5px;color:var(--mut);font-variant-numeric:tabular-nums}
-  .ts b{color:var(--ok)}
-  .tipchip.s .ts b{color:var(--warn)}
+  /* řádek tipu */
+  .head.t{grid-template-columns:22px minmax(0,1fr) auto auto auto 18px}
+  .what b{display:block;font-size:16px;line-height:1.3}
+  .what span{display:inline-block;color:var(--mut);font-size:13px;margin-right:12px}
+  .fig{text-align:right;min-width:56px}
+  .fig b{display:block;font:600 19px/1.15 var(--display);font-variant-numeric:tabular-nums}
+  .fig small{display:block;color:var(--faint);font-size:11.5px}
+  .fig.ev b{color:var(--ok)}
+  .warnline{grid-column:2/-1;color:var(--red);font-size:12.5px}
+  @media (max-width:680px){
+    .head.t{grid-template-columns:22px minmax(0,1fr) auto 18px}
+    .head.t .fig.ev,.head.t .fig.st{display:none}
+  }
 
-  /* ---- porovnání týmů */
-  .cmp{margin-top:16px;padding-top:14px;border-top:1px solid var(--line)}
-  .sec{font-size:11.5px;text-transform:uppercase;letter-spacing:.08em;color:var(--faint);margin-bottom:10px;font-weight:600}
-  .cmph,.cr{display:grid;grid-template-columns:1fr 140px 1fr;gap:12px;align-items:center}
-  .cmph{margin-bottom:6px;font-weight:600;font-size:14px}
+  /* řádek zápasu */
+  .head.m{grid-template-columns:54px minmax(0,1fr) minmax(150px,230px) 34px 18px}
+  .time{font:600 18px var(--display);font-variant-numeric:tabular-nums}
+  .lg{display:block;color:var(--faint);font-size:11.5px;line-height:1.2;margin-top:1px}
+  .teams b{display:block;font-weight:600;line-height:1.3;overflow-wrap:anywhere}
+  .teams span{display:block;color:var(--mut);line-height:1.3;overflow-wrap:anywhere}
+  .prob .bar3{display:flex;height:8px;gap:2px}
+  .prob .bar3 i{display:block;border-radius:2px}
+  .prob .nums{display:flex;justify-content:space-between;margin-top:4px;font:600 13px var(--display);font-variant-numeric:tabular-nums}
+  .h{background:var(--home)}.d{background:var(--draw)}.a{background:var(--away)}
+  .nums .nh{color:var(--home)}.nums .nd{color:var(--mut)}.nums .na{color:var(--away)}
+  .flag{display:flex;justify-content:center}
+  @media (max-width:680px){
+    .head.m{grid-template-columns:46px minmax(0,1fr) 18px}
+    .head.m .prob{grid-column:2/3}
+    .head.m .flag{display:none}
+  }
+
+  /* ---- detail zápasu */
+  .det{padding:4px 14px 16px;border-top:1px solid var(--line)}
+  .det h3{font:600 15px var(--display);margin:18px 0 8px;letter-spacing:.01em}
+  .figs{display:flex;flex-wrap:wrap;gap:8px}
+  .box{background:var(--raise);border:1px solid var(--line);border-radius:10px;padding:8px 14px;min-width:110px}
+  .box b{display:block;font:600 24px/1.15 var(--display);font-variant-numeric:tabular-nums}
+  .box small{color:var(--mut);font-size:12.5px}
+  .note{color:var(--mut);font-size:13px;margin:10px 0 0}
+  .tipc{display:flex;gap:12px;align-items:center;padding:8px 0;border-bottom:1px solid var(--line)}
+  .tipc:last-child{border-bottom:0}
+  .tipc .tx{flex:1;min-width:0}
+  .tipc .tx span{display:block;color:var(--mut);font-size:12.5px}
+  .cand{display:flex;justify-content:space-between;gap:14px;padding:7px 0;border-bottom:1px solid var(--line);font-size:14px}
+  .cand:last-child{border-bottom:0}
+  .cand span:last-child{color:var(--mut);text-align:right}
+  .cand b{font-family:var(--display);color:var(--txt)}
+
+  .cmph,.cr{display:grid;grid-template-columns:1fr 150px 1fr;gap:12px;align-items:center}
+  .cmph{font-weight:600;margin-bottom:4px}
   .cmph > div:last-child{text-align:right}
-  .cmph small{display:block;color:var(--faint);font-weight:400;font-size:11.5px}
-  .cr{padding:5px 0}
-  .cl{text-align:center;color:var(--mut);font-size:12.5px}
-  .cv{min-width:0}
-  .cv b{font-variant-numeric:tabular-nums;font-weight:600;color:var(--mut)}
+  .cmph small{display:block;color:var(--faint);font-weight:400;font-size:12px}
+  .cr{padding:5px 0;border-top:1px solid var(--line)}
+  .cl{text-align:center;color:var(--mut);font-size:13px}
+  .cv b{font:600 15px var(--display);font-variant-numeric:tabular-nums;color:var(--mut)}
   .cv.win b{color:var(--txt)}
-  .cv i{display:block;height:4px;border-radius:3px;background:var(--line2);margin-top:4px}
-  .cv.win i{background:var(--acc)}
-  .cv.r{text-align:right}
-  .cv.r i{margin-left:auto}
-  .f{display:inline-block;width:20px;height:20px;border-radius:6px;text-align:center;line-height:20px;font-size:11px;font-weight:700;color:#fff;margin-right:3px}
+  .cv i{display:block;height:4px;border-radius:2px;background:var(--line2);margin-top:3px}
+  .cv.win i{background:var(--yellow)}
+  .cv.r{text-align:right}.cv.r i{margin-left:auto}
+  .f{display:inline-block;width:20px;height:20px;border-radius:5px;text-align:center;line-height:20px;font-size:11px;font-weight:700;color:#fff;margin-right:3px}
   .cv.r .f{margin:0 0 0 3px}
-  .fV{background:#22a05a}.fR{background:#6b7280}.fP{background:#d0453a}
-  @media (max-width:560px){.cmph,.cr{grid-template-columns:1fr 100px 1fr;gap:8px}.tm{font-size:17px}.cl{font-size:11.5px}}
+  .fV{background:#238a55}.fR{background:#66756d}.fP{background:#c4412c}
+  @media (max-width:560px){.cmph,.cr{grid-template-columns:1fr 96px 1fr;gap:8px}.cl{font-size:12px}}
 
-  .mots{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:16px}
+  .mots{display:grid;grid-template-columns:1fr 1fr;gap:10px}
   @media (max-width:640px){.mots{grid-template-columns:1fr}}
-  .mc{background:var(--panel2);border:1px solid var(--line);border-radius:12px;padding:10px 12px}
-  .mn{display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:12.5px;color:var(--mut)}
-  .mt{font-weight:600;margin-top:4px}
+  .mc{background:var(--raise);border:1px solid var(--line);border-radius:10px;padding:10px 12px}
+  .mn{display:flex;justify-content:space-between;align-items:center;gap:8px;color:var(--mut);font-size:13px}
+  .mt{font-weight:600;margin-top:3px}
   .md{color:var(--mut);font-size:12.5px;margin-top:2px}
-  .lv{font-size:11.5px;border-radius:999px;padding:1px 9px;border:1px solid var(--line);white-space:nowrap}
-  .lv-hi{background:color-mix(in srgb,var(--ok) 15%,transparent);color:var(--ok);border-color:color-mix(in srgb,var(--ok) 40%,transparent)}
-  .lv-mid{background:color-mix(in srgb,var(--warn) 15%,transparent);color:var(--warn);border-color:color-mix(in srgb,var(--warn) 40%,transparent)}
+  .lv{font-size:12px;border-radius:999px;padding:1px 9px;border:1px solid var(--line);white-space:nowrap}
+  .lv-hi{color:var(--ok);border-color:currentColor}
+  .lv-mid{color:var(--yellow);border-color:currentColor}
   .lv-lo{color:var(--mut)}
-  .hint{color:var(--faint);font-size:12.5px;margin-top:14px;padding-top:12px;border-top:1px solid var(--line)}
 
-  /* ---- všechny trhy */
-  details.more{margin-top:14px}
-  details.more > summary{cursor:pointer;list-style:none;display:inline-flex;align-items:center;gap:8px;color:var(--acc);font-size:13.5px;font-weight:600;
-    background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:6px 12px}
-  details.more > summary::-webkit-details-marker{display:none}
-  details.more > summary::after{content:"▾";transition:transform .15s}
-  details.more[open] > summary::after{transform:rotate(180deg)}
-  .tw{overflow-x:auto;margin-top:10px}
+  details.more{margin-top:18px}
+  details.more > summary{cursor:pointer;color:var(--txt);font-weight:600;padding:2px 0}
+  .tw{overflow-x:auto;margin-top:8px}
   table{width:100%;border-collapse:collapse;font-size:13px}
-  th{color:var(--faint);font-weight:600;text-align:right;padding:6px 8px;font-size:11.5px;text-transform:uppercase;letter-spacing:.05em;white-space:nowrap}
+  th{color:var(--faint);font-weight:500;text-align:right;padding:6px 8px;white-space:nowrap}
   td{padding:6px 8px;text-align:right;border-top:1px solid var(--line);white-space:nowrap;font-variant-numeric:tabular-nums}
   th:first-child,td:first-child{text-align:left}
-  tr.gr td{text-align:left;color:var(--acc);font-weight:700;border-top:0;padding-top:14px;font-size:12.5px;letter-spacing:.03em}
+  tr.gr td{text-align:left;font:600 14px var(--display);border-top:0;padding-top:14px}
   .pos{color:var(--ok);font-weight:700}.neg{color:var(--faint)}
   .oddin{width:78px;padding:3px 7px;text-align:right}
 
-  /* ---- stavy */
-  .empty{text-align:center;padding:48px 16px;color:var(--mut)}
-  .empty .ei{font-size:38px;margin-bottom:6px}
-  .empty .et{font-size:17px;font-weight:600;color:var(--txt);margin-bottom:4px}
-  .dates{margin-top:14px;display:flex;gap:6px;flex-wrap:wrap;justify-content:center}
-  .sk{background:linear-gradient(90deg,var(--panel2),var(--line),var(--panel2));background-size:200% 100%;animation:sh 1.3s infinite linear;border-radius:10px}
+  /* ---- prázdné a načítací stavy */
+  .empty{padding:36px 8px;max-width:520px}
+  .empty .h2{margin-bottom:6px}
+  .empty p{color:var(--mut);margin:6px 0 14px}
+  .acts{display:flex;gap:8px;flex-wrap:wrap}
+  .sk{background:linear-gradient(90deg,var(--surface),var(--raise),var(--surface));background-size:200% 100%;animation:sh 1.3s infinite linear;border-radius:12px;height:62px}
   @keyframes sh{to{background-position:-200% 0}}
+  @media (prefers-reduced-motion:reduce){.sk{animation:none}.chev{transition:none}}
+
+  footer{border-top:1px solid var(--line);padding:6px 0 40px;color:var(--mut);font-size:13px}
+  footer details{margin-top:12px}
+  footer summary{cursor:pointer;font-weight:600;color:var(--txt)}
+  footer ul{margin:10px 0 0;padding-left:20px}
+  footer li{margin-bottom:6px}
   .diag{white-space:pre-wrap;word-break:break-word;font:12px/1.55 ui-monospace,Consolas,"Cascadia Mono",monospace;
-    background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:10px 12px;color:var(--mut);margin:10px 0}
-  .cands{margin:10px 0;font-size:13px}
-  .cand{display:flex;justify-content:space-between;gap:10px;padding:6px 0;border-top:1px solid var(--line);color:var(--mut)}
-  .cand b{color:var(--txt)}
-  .help{color:var(--mut);font-size:13px;margin-top:24px}
-  .help summary{cursor:pointer;color:var(--acc);font-weight:600}
-  .help ul{margin:10px 0 0;padding-left:20px}
-  .help li{margin-bottom:6px}
+    background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin:10px 0}
 </style>
 </head>
 <body>
-<div class="wrap">
-  <header class="app">
+<header class="top">
+  <div class="wrap topin">
     <div class="brand">
-      <div class="logo">⚽</div>
-      <div>
-        <h1>Sázkový skener</h1>
-        <div class="sub">Statistický model vs. kurzy sázkových kanceláří</div>
-      </div>
+      <svg viewBox="0 0 32 32" width="30" height="30" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="2" y="5" width="28" height="22" rx="2"/><line x1="16" y1="5" x2="16" y2="27"/><circle cx="16" cy="16" r="4.5"/><rect x="2" y="11" width="4.5" height="10"/><rect x="25.5" y="11" width="4.5" height="10"/></svg>
+      <div><h1>Sázkový skener</h1><span class="ver" id="ver"></span></div>
     </div>
-    <div class="actions">
-      <span id="ver" class="vpill"></span>
-      <button class="btn icon" onclick="toggleTheme()" title="Světlý / tmavý vzhled" aria-label="Přepnout vzhled">
-        <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
-      </button>
-      <button class="btn" onclick="toggleSettings()">
-        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>
-        Nastavení
-      </button>
-      <button class="btn" onclick="checkUpdate()">
-        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg>
-        Aktualizovat
-      </button>
+    <div class="daynav" role="group" aria-label="Den zápasů">
+      <button class="btn sq" onclick="shiftDay(-1)" aria-label="Předchozí den" title="Předchozí den"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 5 8 12 15 19"/></svg></button>
+      <button class="btn" id="bToday" onclick="setDay(0)">Dnes</button>
+      <button class="btn" id="bTomorrow" onclick="setDay(1)">Zítra</button>
+      <input class="field" type="date" id="date" onchange="load()" aria-label="Datum">
+      <button class="btn sq" onclick="shiftDay(1)" aria-label="Další den" title="Další den"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 5 16 12 9 19"/></svg></button>
     </div>
-  </header>
+    <div class="tools">
+      <button class="btn sq" onclick="load(true)" aria-label="Znovu načíst zápasy" title="Znovu načíst zápasy"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><path d="M20.5 15a9 9 0 1 1-2.1-9.4L23 10"/></svg></button>
+      <button class="btn" onclick="checkUpdate()" title="Zkontrolovat novou verzi aplikace"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>Aktualizovat aplikaci</button>
+      <button class="btn sq" onclick="toggleSettings()" aria-label="Nastavení" title="Nastavení"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="6" x2="20" y2="6"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="18" x2="20" y2="18"/><circle cx="9" cy="6" r="2" fill="var(--surface)"/><circle cx="15" cy="12" r="2" fill="var(--surface)"/><circle cx="8" cy="18" r="2" fill="var(--surface)"/></svg></button>
+      <button class="btn sq" onclick="toggleTheme()" aria-label="Světlý nebo tmavý vzhled" title="Světlý nebo tmavý vzhled"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg></button>
+    </div>
+  </div>
+</header>
 
-  <div id="upd" class="notice acc" hidden></div>
-
+<div class="wrap">
+  <div id="upd" class="notice upd" hidden></div>
   <section id="settings" class="panel" hidden>
     <div class="grid2">
-      <label class="lbl">Klíč The Odds API (pro Ligu mistrů, Evropskou a Konferenční ligu)
+      <label class="lbl">Klíč The Odds API (potřeba jen pro Ligu mistrů, Evropskou a Konferenční ligu)
         <input class="field" type="password" id="oddsKey" autocomplete="off"></label>
       <label class="lbl">Adresa aktualizací (odkaz na version.json)
         <input class="field" type="text" id="updUrl" placeholder="https://raw.githubusercontent.com/…/version.json"></label>
     </div>
-    <button class="btn primary" onclick="saveSettings()">Uložit</button> <span id="setMsg" class="sub"></span>
+    <button class="btn fill" onclick="saveSettings()">Uložit nastavení</button> <span id="setMsg" class="dim"></span>
   </section>
 
-  <div class="sticky">
-    <div class="toolbar">
-      <div class="grp">
-        <div class="seg">
-          <button id="bToday" onclick="setDay(0)">Dnes</button>
-          <button id="bTomorrow" onclick="setDay(1)">Zítra</button>
-        </div>
-        <input class="field" type="date" id="date" onchange="load()">
+  <div class="bar">
+    <div class="barrow">
+      <div class="views" role="group" aria-label="Zobrazení">
+        <button id="vTips" onclick="setView('tips')">Tipy <span class="n" id="nTips"></span></button>
+        <button id="vMatches" onclick="setView('matches')">Všechny zápasy <span class="n" id="nMatches"></span></button>
       </div>
-      <div class="grp">
-        <label class="mini">Min. EV
-          <select class="field" id="minEdge" onchange="render()">
-            <option value="0">0 %</option>
-            <option value="0.03" selected>3 %</option>
-            <option value="0.05">5 %</option>
-            <option value="0.08">8 %</option>
-          </select>
-        </label>
-        <label class="mini">Max. kurz
-          <select class="field" id="maxOdds" onchange="render()">
-            <option value="0">bez limitu</option>
-            <option value="1.3">1.30</option>
-            <option value="1.5" selected>1.50</option>
-            <option value="1.8">1.80</option>
-            <option value="2.2">2.20</option>
-          </select>
-        </label>
-        <label class="mini">Řadit
-          <select class="field" id="sortBy" onchange="render()">
-            <option value="best">nejlepší tip</option>
-            <option value="time">čas</option>
-          </select>
-        </label>
-        <label class="sw"><input type="checkbox" id="onlyTips" onchange="render()"><span class="knob"></span>Jen s tipem</label>
-        <button class="btn primary" onclick="load()">Najít příležitosti</button>
+      <div class="filters">
+        <div class="fg"><span class="fl">Kurz nejvýš</span><div class="chips" id="fMax" role="group" aria-label="Nejvyšší kurz"></div></div>
+        <div class="fg"><span class="fl" title="Výhoda (EV) je očekávaný zisk na 1 Kč sázky, pokud má model pravdu">Výhoda aspoň</span><div class="chips" id="fEv" role="group" aria-label="Minimální výhoda"></div></div>
       </div>
     </div>
     <div id="tabs" class="tabs"></div>
   </div>
 
   <div id="status"></div>
-  <div id="sum"></div>
-  <div id="list"></div>
+  <main id="list" aria-live="polite"></main>
 
-  <details class="help">
-    <summary>Jak číst čísla</summary>
-    <ul>
-      <li><b>EV</b> je očekávaný zisk na 1 Kč sázky, pokud má model pravdu. Tip se zobrazí od zvoleného minima EV.</li>
-      <li>Kurzy zdarma máme jen na výsledek a Over/Under 2.5. U ostatních trhů (rohy, karty, další góly) je pravděpodobnost z modelu a
-        férový kurz. Sázka dává smysl, jen když je kurz sázkovky vyšší. Zadej ho do pole a uvidíš EV.</li>
-      <li><b>Motivace</b> je odhad z pozice v tabulce. Model nezná zranění, rotace ani skutečné cíle klubů.</li>
-      <li>U pohárových zápasů se statistiky týmů berou z jejich domácích lig, pokud je v datech najdeme.</li>
-      <li>Model je jednoduchý a sázkové kanceláře mívají lepší informace. Žádný tip není jistota, vsázej jen to, o co se nebojíš přijít.
-        Čas zápasu je v pražském čase.</li>
-    </ul>
-  </details>
+  <footer>
+    <details>
+      <summary>Jak číst čísla</summary>
+      <ul>
+        <li><b>Výhoda (EV)</b> je očekávaný zisk na 1 Kč sázky, pokud má model pravdu. Kdo hledá nízké kurzy, nastaví „Kurz nejvýš“ na 1,50.</li>
+        <li>Kurzy zdarma máme jen na výsledek a Over/Under 2.5. U ostatních trhů (rohy, karty, fauly, další góly) je jen pravděpodobnost z modelu a férový kurz. Sázka dává smysl, jen když je kurz sázkovky vyšší. Zadej ho do pole v detailu zápasu a uvidíš výhodu.</li>
+        <li><b>Motivace</b> je odhad z pozice v tabulce. Model nezná zranění, rotace ani skutečné cíle klubů.</li>
+        <li>U pohárů se statistiky týmů berou z jejich domácích lig, pokud je v datech najdeme.</li>
+        <li>Model je jednoduchý a sázkové kanceláře mívají lepší informace. Žádný tip není jistota, vsázej jen to, o co se nebojíš přijít. Časy jsou pražské.</li>
+      </ul>
+    </details>
+    <div id="diag"></div>
+  </footer>
 </div>
 
 <script>
 const $ = s => document.querySelector(s);
 const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const pct = x => (x*100).toFixed(0) + ' %';
-const num = (x, d) => (x === null || x === undefined) ? '–' : Number(x).toFixed(d === undefined ? 1 : d);
+const fx = (x, d) => (x === null || x === undefined) ? '–' : Number(x).toFixed(d === undefined ? 1 : d).replace('.', ',');
+const pct = x => Math.round(x * 100) + ' %';
+const pl = (n, a, b, c) => n === 1 ? a : (n >= 2 && n <= 4 ? b : c);
 const TOKEN = '__TOKEN__';
 const ICON_WARN = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>';
-let DATA = null, CFG = {}, TAB = 'all';
+const CHEV = '<svg class="chev" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>';
+let DATA = null, CFG = {};
+const S = {view: 'tips', tab: 'all', maxo: 1.5, minev: 0.03, open: new Set()};
+try{
+  const p = JSON.parse(localStorage.getItem('prefs') || '{}');
+  if(typeof p.maxo === 'number') S.maxo = p.maxo;
+  if(typeof p.minev === 'number') S.minev = p.minev;
+}catch(e){}
+function savePrefs(){ try{ localStorage.setItem('prefs', JSON.stringify({maxo: S.maxo, minev: S.minev})); }catch(e){} }
 
 async function api(path, body){
   const opt = {headers: {'X-Token': TOKEN}};
@@ -1607,230 +1588,251 @@ function toggleTheme(){
   document.documentElement.setAttribute('data-theme', next);
   try{ localStorage.setItem('theme', next); }catch(e){}
 }
-function showUpd(html){const u=$('#upd');u.hidden=!html;u.innerHTML=html||'';}
-function toggleSettings(){const s=$('#settings');s.hidden=!s.hidden;}
-
+function showUpd(html){ const u = $('#upd'); u.hidden = !html; u.innerHTML = html || ''; }
+function toggleSettings(){ const s = $('#settings'); s.hidden = !s.hidden; }
 function applyCfg(){
-  $('#ver').textContent = 'v' + CFG.version;
+  $('#ver').textContent = 'verze ' + CFG.version;
   $('#updUrl').value = CFG.update_url || '';
-  $('#oddsKey').placeholder = CFG.odds_key_set ? 'uloženo (…' + CFG.odds_key_hint + ') – nech prázdné pro zachování' : 'vlož klíč z the-odds-api.com';
+  $('#oddsKey').placeholder = CFG.odds_key_set ? 'uloženo (…' + CFG.odds_key_hint + '), nech prázdné pro zachování' : 'vlož klíč z the-odds-api.com';
 }
-
 async function saveSettings(){
   const body = {update_url: $('#updUrl').value.trim()};
   const k = $('#oddsKey').value.trim();
   if(k) body.odds_key = k;
   const r = await api('/api/settings', body);
-  $('#setMsg').textContent = r.error ? '⚠ ' + r.error : 'Uloženo ✓';
+  $('#setMsg').textContent = r.error ? r.error : 'Uloženo.';
   if(r.error) return;
   $('#oddsKey').value = '';
   CFG = await api('/api/settings'); applyCfg();
   if(k) load();
 }
-
 async function checkUpdate(silent){
-  if(!silent) showUpd('Kontroluji aktualizace…');
+  if(!silent) showUpd('Kontroluji novou verzi…');
   if(CFG.can_update === false){ if(!silent) showUpd('Aktualizace tlačítkem fungují jen v aplikaci (SazkovySkener.exe).'); return; }
   const r = await api('/api/update/check', {});
-  if(r.error){ showUpd(silent ? '' : '⚠ ' + esc(r.error)); return; }
+  if(r.error){ showUpd(silent ? '' : esc(r.error)); return; }
   if(r.available){
-    showUpd('<div>Je dostupná nová verze <b>' + esc(r.latest) + '</b> (máš ' + esc(r.current) + ')' + (r.notes ? ' – ' + esc(r.notes) : '') +
-      ' <button class="btn primary" onclick="installUpdate()">Nainstalovat</button></div>');
-  } else if(!silent){ showUpd('✓ Máš nejnovější verzi (' + esc(r.current) + ').'); }
+    showUpd('<span>Je nová verze <b>' + esc(r.latest) + '</b> (máš ' + esc(r.current) + ')' + (r.notes ? ': ' + esc(r.notes) : '') +
+      '</span><button class="btn fill" onclick="installUpdate()">Nainstalovat</button>');
+  } else if(!silent){ showUpd('Máš nejnovější verzi (' + esc(r.current) + ').'); }
   else showUpd('');
 }
-
 async function installUpdate(){
-  showUpd('Stahuji a instaluji aktualizaci…');
+  showUpd('Stahuji a instaluji…');
   const r = await api('/api/update/install', {});
-  if(r.error){ showUpd('⚠ ' + esc(r.error)); return; }
-  showUpd('✓ Nainstalována verze ' + esc(r.version) + '. Aplikace se restartuje…');
+  if(r.error){ showUpd(esc(r.error)); return; }
+  showUpd('Nainstalována verze ' + esc(r.version) + '. Aplikace se restartuje…');
 }
 
-/* ---- datum a načtení */
-function iso(d){const p=n=>String(n).padStart(2,'0');return d.getFullYear()+'-'+p(d.getMonth()+1)+'-'+p(d.getDate());}
-function setDay(n){const d=new Date();d.setDate(d.getDate()+n);$('#date').value=iso(d);load();}
+/* ---- den a načtení */
+function iso(d){ const p = n => String(n).padStart(2, '0'); return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()); }
+function parseIso(v){ const [y, m, d] = v.split('-').map(Number); return new Date(y, m - 1, d); }
+function setDay(n){ const d = new Date(); d.setDate(d.getDate() + n); $('#date').value = iso(d); load(); }
+function shiftDay(n){ const v = $('#date').value; const d = v ? parseIso(v) : new Date(); d.setDate(d.getDate() + n); $('#date').value = iso(d); load(); }
+function dayWord(v){
+  const t = new Date(), tm = new Date(); tm.setDate(tm.getDate() + 1);
+  if(v === iso(t)) return 'dnes';
+  if(v === iso(tm)) return 'zítra';
+  const d = parseIso(v); return d.getDate() + '. ' + (d.getMonth() + 1) + '.';
+}
 function markDay(){
   const v = $('#date').value, t = new Date(), tm = new Date(); tm.setDate(tm.getDate() + 1);
   $('#bToday').classList.toggle('on', v === iso(t));
   $('#bTomorrow').classList.toggle('on', v === iso(tm));
 }
-
-function skeleton(){
-  const card = '<div class="card"><div class="sk" style="height:14px;width:35%"></div><div class="sk" style="height:26px;width:70%;margin:16px 0 14px"></div>' +
-    '<div class="sk" style="height:10px"></div><div class="sk" style="height:60px;margin-top:18px"></div></div>';
-  return card + card + card;
-}
-
+function skeleton(){ return '<div class="list"><div class="sk"></div><div class="sk"></div><div class="sk"></div><div class="sk"></div></div>'; }
 async function load(){
   markDay();
   const d = $('#date').value;
   if(!d) return;
-  $('#sum').innerHTML = ''; $('#tabs').innerHTML = ''; $('#status').innerHTML = ''; $('#list').innerHTML = skeleton();
+  S.open.clear();
+  $('#tabs').innerHTML = ''; $('#status').innerHTML = ''; $('#diag').innerHTML = ''; $('#list').innerHTML = skeleton();
   DATA = await api('/api/tips?date=' + encodeURIComponent(d));
   render();
 }
 
-/* ---- vykreslení */
-function maxO(){ const v = parseFloat(($('#maxOdds') || {}).value); return v > 0 ? v : 0; }
-function bestEv(m, min){
-  const mo = maxO();
-  return m.markets.filter(x => x.ev !== null && x.ev >= min && (!mo || x.odds <= mo)).sort((a, b) => b.ev - a.ev);
+/* ---- výběr tipů */
+function tipsOf(m){
+  return m.markets.filter(x => x.ev !== null && x.ev >= S.minev && (!S.maxo || x.odds <= S.maxo)).sort((a, b) => b.ev - a.ev);
 }
-// trhy bez kurzu od sázkovky, kde model vidí vysokou pravděpodobnost (férový kurz pod limitem)
-function candidates(m){
-  const mo = maxO();
-  if(!mo) return [];
-  return m.markets.filter(x => x.odds === null && x.fair && x.fair <= mo && x.model >= 0.7)
-    .sort((a, b) => b.model - a.model).slice(0, 4);
+function candsOf(m){
+  if(!S.maxo) return [];
+  return m.markets.filter(x => x.odds === null && x.fair && x.fair <= S.maxo && x.model >= 0.7).sort((a, b) => b.model - a.model).slice(0, 4);
 }
-function formHtml(f){return (f || '').split('').map(c => '<span class="f f' + c + '">' + c + '</span>').join('') || '–';}
-function levelCls(l){return l === 'vysoká' ? 'lv-hi' : (l === 'střední' ? 'lv-mid' : 'lv-lo');}
+function allTips(){
+  const out = [];
+  DATA.matches.forEach((m, i) => tipsOf(m).forEach(t => out.push({m, i, t})));
+  out.sort((a, b) => (a.t.suspicious - b.t.suspicious) || (b.t.ev - a.t.ev));
+  return out;
+}
+function allCands(){
+  const out = [];
+  DATA.matches.forEach((m, i) => candsOf(m).forEach(c => out.push({m, i, c})));
+  out.sort((a, b) => b.c.model - a.c.model);
+  return out.slice(0, 12);
+}
 
+/* ---- dílčí části detailu */
+function formHtml(f){ return (f || '').split('').map(c => '<span class="f f' + c + '">' + c + '</span>').join('') || '–'; }
+function levelCls(l){ return l === 'vysoká' ? 'lv-hi' : (l === 'střední' ? 'lv-mid' : 'lv-lo'); }
 const CMP = [
-  ['Góly vstřelené', 'gf10', 'num', 'hi'],
-  ['Góly inkasované', 'ga10', 'num', 'lo'],
-  ['Čisté konto', 'cs10', 'pct', 'hi'],
-  ['Over 2.5 gólu', 'over25_10', 'pct', null],
-  ['Oba týmy skórují', 'btts10', 'pct', null],
-  ['Over 5.5 gólu', 'over55_10', 'pct', null],
-  ['Gólů v zápase celkem', 'tot10', 'num', null],
-  ['Žluté karty', 'yc10', 'num', null],
-  ['Rohy (zápasy týmu)', 'cor10', 'num', null],
-  ['Rohy soupeřů proti němu', 'cora10', 'num', null],
-  ['Fauly', 'fo10', 'num', null],
-  ['Fauly soupeřů proti němu', 'foa10', 'num', null],
-  ['Dní od zápasu', 'rest_days', 'int', null]
+  ['Góly vstřelené', 'gf10', 'num', 'hi'], ['Góly inkasované', 'ga10', 'num', 'lo'], ['Čisté konto', 'cs10', 'pct', 'hi'],
+  ['Over 2.5 gólu', 'over25_10', 'pct', null], ['Oba týmy skórují', 'btts10', 'pct', null],
+  ['Over 5.5 gólu', 'over55_10', 'pct', null], ['Gólů v zápase celkem', 'tot10', 'num', null],
+  ['Žluté karty', 'yc10', 'num', null], ['Rohy týmu', 'cor10', 'num', null], ['Rohy soupeřů proti němu', 'cora10', 'num', null],
+  ['Fauly týmu', 'fo10', 'num', null], ['Fauly soupeřů proti němu', 'foa10', 'num', null], ['Dní od zápasu', 'rest_days', 'int', null]
 ];
-
 function cmpRows(sh, sa){
   let out = '';
   CMP.forEach(c => {
     const label = c[0], key = c[1], kind = c[2], better = c[3];
     const a = sh ? sh[key] : null, b = sa ? sa[key] : null;
     if(a == null && b == null) return;
-    const fmt = v => v == null ? '–' : (kind === 'pct' ? pct(v) : (kind === 'int' ? v : num(v)));
+    const f = v => v == null ? '–' : (kind === 'pct' ? pct(v) : (kind === 'int' ? v : fx(v)));
     const mx = Math.max(a || 0, b || 0) || 1;
-    const bar = (v, win) => kind === 'int' ? '' : '<i style="width:' + (v == null ? 0 : v / mx * 100) + '%"></i>';
+    const bar = v => kind === 'int' ? '' : '<i style="width:' + (v == null ? 0 : v / mx * 100) + '%"></i>';
     let wa = false, wb = false;
     if(better && a != null && b != null && a !== b){ const aw = better === 'hi' ? a > b : a < b; wa = aw; wb = !aw; }
-    out += '<div class="cr"><div class="cv l' + (wa ? ' win' : '') + '"><b>' + fmt(a) + '</b>' + bar(a) + '</div><div class="cl">' + esc(label) +
-      '</div><div class="cv r' + (wb ? ' win' : '') + '"><b>' + fmt(b) + '</b>' + bar(b) + '</div></div>';
+    out += '<div class="cr"><div class="cv l' + (wa ? ' win' : '') + '"><b>' + f(a) + '</b>' + bar(a) + '</div><div class="cl">' + esc(label) +
+      '</div><div class="cv r' + (wb ? ' win' : '') + '"><b>' + f(b) + '</b>' + bar(b) + '</div></div>';
   });
   return out;
 }
-
 function cmpHtml(m){
-  if(!m.stats) return '<div class="hint">U tohoto zápasu nemáme ligová data týmů, jen Elo rating a kurzy.</div>';
+  if(!m.stats) return '<p class="note">U tohoto zápasu nemáme ligová data týmů, jen Elo rating a kurzy.</p>';
   const sh = m.stats.home, sa = m.stats.away;
   const cap = s => s ? (s.league ? '<small>' + esc(s.league) + '</small>' : '') : '<small>bez ligových dat</small>';
-  return '<div class="cmp"><div class="sec">Posledních 10 zápasů</div>' +
-    '<div class="cmph"><div>' + esc(m.home) + cap(sh) + '</div><div></div><div>' + esc(m.away) + cap(sa) + '</div></div>' +
-    '<div class="cr"><div class="cv l">' + (sh ? formHtml(sh.form) : '–') + '</div><div class="cl">Forma (5 zápasů)</div><div class="cv r">' + (sa ? formHtml(sa.form) : '–') + '</div></div>' +
-    cmpRows(sh, sa) + '</div>';
+  return '<h3>Posledních 10 zápasů</h3><div class="cmph"><div>' + esc(m.home) + cap(sh) + '</div><div></div><div>' + esc(m.away) + cap(sa) + '</div></div>' +
+    '<div class="cr"><div class="cv l">' + (sh ? formHtml(sh.form) : '–') + '</div><div class="cl">Forma v posledních 5</div><div class="cv r">' + (sa ? formHtml(sa.form) : '–') + '</div></div>' +
+    cmpRows(sh, sa);
 }
-
 function motCard(name, mo){
   if(!mo) return '<div class="mc"><div class="mn"><span>' + esc(name) + '</span></div><div class="md">Bez dat z tabulky</div></div>';
-  return '<div class="mc"><div class="mn"><span>' + esc(name) + (mo.league ? ' · ' + esc(mo.league) : '') + '</span><span class="lv ' + levelCls(mo.level) + '">' +
+  return '<div class="mc"><div class="mn"><span>' + esc(name) + (mo.league ? ' (' + esc(mo.league) + ')' : '') + '</span><span class="lv ' + levelCls(mo.level) + '">' +
     esc(mo.level || 'neznámá') + '</span></div><div class="mt">' + esc(mo.label) + '</div><div class="md">' + esc(mo.detail) + '</div></div>';
 }
-
 function motsHtml(m){
   if(!m.motivation) return '';
-  return '<div class="mots">' + motCard(m.home, m.motivation.home) + motCard(m.away, m.motivation.away) + '</div>';
+  return '<h3>Motivace týmů</h3><div class="mots">' + motCard(m.home, m.motivation.home) + motCard(m.away, m.motivation.away) + '</div>';
 }
-
 function marketsTable(m){
   let rows = '', last = '';
   m.markets.forEach(x => {
     if(x.group !== last){ rows += '<tr class="gr"><td colspan="6">' + esc(x.group) + '</td></tr>'; last = x.group; }
     const oddCell = x.odds === null
-      ? '<input class="field oddin" type="number" step="0.01" min="1.01" placeholder="kurz" data-p="' + x.model + '" oninput="calcEv(this)">'
-      : x.odds.toFixed(2);
+      ? '<input class="field oddin" type="number" step="0.01" min="1.01" placeholder="tvůj kurz" aria-label="Tvůj kurz" data-p="' + x.model + '" oninput="calcEv(this)">'
+      : fx(x.odds, 2);
     rows += '<tr><td>' + esc(x.label) + '</td><td>' + pct(x.model) + '</td><td>' + (x.market ? pct(x.market) : '–') + '</td><td>' +
-      (x.fair ? x.fair.toFixed(2) : '–') + '</td><td>' + oddCell + '</td><td class="evc ' + (x.ev !== null && x.ev > 0 ? 'pos' : 'neg') + '">' +
-      (x.ev !== null ? (x.ev * 100).toFixed(1) + ' %' : '–') + '</td></tr>';
+      (x.fair ? fx(x.fair, 2) : '–') + '</td><td>' + oddCell + '</td><td class="evc ' + (x.ev !== null && x.ev > 0 ? 'pos' : 'neg') + '">' +
+      (x.ev !== null ? fx(x.ev * 100) + ' %' : '–') + '</td></tr>';
   });
-  return '<div class="tw"><table><tr><th>Trh</th><th>Model</th><th>Trh bez marže</th><th>Férový kurz</th><th>Kurz</th><th>EV</th></tr>' + rows + '</table></div>';
+  return '<div class="tw"><table><tr><th>Trh</th><th>Model</th><th>Trh bez marže</th><th>Férový kurz</th><th>Kurz</th><th>Výhoda</th></tr>' + rows + '</table></div>';
 }
-
 function calcEv(inp){
   const p = parseFloat(inp.dataset.p), o = parseFloat(inp.value);
   const c = inp.closest('tr').querySelector('.evc');
-  if(o > 1){ const ev = p * o - 1; c.textContent = (ev * 100).toFixed(1) + ' %'; c.className = 'evc ' + (ev > 0 ? 'pos' : 'neg'); }
+  if(o > 1){ const ev = p * o - 1; c.textContent = fx(ev * 100) + ' %'; c.className = 'evc ' + (ev > 0 ? 'pos' : 'neg'); }
   else { c.textContent = '–'; c.className = 'evc neg'; }
 }
 
-function seg(cls, p){ return '<i class="' + cls + '" style="width:' + Math.max(p * 100, 1.5) + '%"></i>'; }
-
-function cardHtml(m, min){
-  const g = k => m.markets.find(x => x.key === k);
-  const h = g('home'), d = g('draw'), a = g('away');
-  const tips = bestEv(m, min);
-  const cls = tips.length ? (tips.some(t => !t.suspicious) ? ' tip' : ' warnc') : '';
-
-  let meta = '';
-  if(m.xg) meta += '<span class="pill">Očekávané góly <b>' + m.xg[0] + ' : ' + m.xg[1] + '</b></span>';
-  if(m.counts && m.counts.goals != null) meta += '<span class="pill">Očekávaný počet gólů <b>≈ ' + m.counts.goals + '</b></span>';
-  if(m.counts && m.counts.cards != null) meta += '<span class="pill">Žluté karty <b>≈ ' + m.counts.cards + '</b></span>';
-  if(m.counts && m.counts.corners != null) meta += '<span class="pill">Rohy <b>≈ ' + m.counts.corners + '</b></span>';
-  if(m.counts && m.counts.fouls != null) meta += '<span class="pill">Fauly <b>≈ ' + m.counts.fouls + '</b></span>';
-  if(m.low_data) meta += '<span class="pill">Málo dat – hrubý odhad</span>';
-  if(m.approx) meta += '<span class="pill">Odhad z Elo' + (m.have_stats ? ' + ligových statistik' : '') + (m.elo ? ' (' + m.elo[0] + ' vs ' + m.elo[1] + ')' : '') + '</span>';
-  if(m.market_only) meta += '<span class="pill">Bez modelu – jen kurzy trhu</span>';
-  if(!m.has_odds) meta += '<span class="pill">Kurzy zatím nejsou</span>';
-
-  const tipsHtml = tips.length ? '<div class="tips">' + tips.map(t => '<div class="tipchip' + (t.suspicious ? ' s' : '') + '"><div class="tl">' +
-    esc(t.label) + (t.suspicious ? ' ⚠' : '') + '</div><div class="ts"><b>@ ' + t.odds.toFixed(2) + '</b> · EV +' + (t.ev * 100).toFixed(1) + ' %' +
-    (t.stake ? ' · vsadit ' + t.stake + ' % banku' : '') + (t.suspicious ? ' · podezřele vysoké' : '') + '</div></div>').join('') + '</div>' : '';
-
-  const cands = candidates(m);
-  const candHtml = cands.length ? '<div class="cands"><div class="sec">Jistější sázky bez kurzu od sázkovky</div>' + cands.map(c =>
-    '<div class="cand"><span>' + esc(c.label) + '</span><span><b>' + pct(c.model) + '</b> · férový kurz ' + c.fair.toFixed(2) +
-    ' · vyplatí se od kurzu ' + (c.fair * 1.05).toFixed(2) + '</span></div>').join('') + '</div>' : '';
-
-  return '<article class="card' + cls + '">' +
-    '<div class="ch"><span class="lg">' + esc(m.league) + '</span><span class="time">' + esc(m.time) + '</span></div>' +
-    '<div class="vs"><div class="tm">' + esc(m.home) + '</div><div class="vsx">vs</div><div class="tm away">' + esc(m.away) + '</div></div>' +
-    '<div class="meta">' + meta + '</div>' +
-    '<div class="pbar">' + seg('c1', h.model) + seg('cx', d.model) + seg('c2', a.model) + '</div>' +
-    '<div class="plg"><span><i class="d c1"></i><em>' + esc(m.home) + '</em> <b>' + pct(h.model) + '</b></span>' +
-    '<span><i class="d cx"></i>Remíza <b>' + pct(d.model) + '</b></span>' +
-    '<span><em>' + esc(m.away) + '</em> <b>' + pct(a.model) + '</b><i class="d c2"></i></span></div>' +
-    tipsHtml + candHtml + cmpHtml(m) + motsHtml(m) +
-    '<details class="more"><summary>Všechny trhy</summary>' + marketsTable(m) + '</details>' +
-    '</article>';
+function figsHtml(m){
+  const b = [];
+  if(m.xg) b.push(['Očekávané góly', fx(m.xg[0] + m.xg[1]), fx(m.xg[0]) + ' : ' + fx(m.xg[1])]);
+  else if(m.counts && m.counts.goals != null) b.push(['Očekávané góly', fx(m.counts.goals), '']);
+  if(m.counts){
+    if(m.counts.cards != null) b.push(['Žluté karty', fx(m.counts.cards), '']);
+    if(m.counts.corners != null) b.push(['Rohy', fx(m.counts.corners), '']);
+    if(m.counts.fouls != null) b.push(['Fauly', fx(m.counts.fouls), '']);
+  }
+  let out = b.length ? '<h3>Co model čeká</h3><div class="figs">' + b.map(x => '<div class="box"><b>' + x[1] + '</b><small>' + x[0] + (x[2] ? ' (' + x[2] + ')' : '') + '</small></div>').join('') + '</div>' : '';
+  const n = [];
+  if(m.low_data) n.push('Málo dat, jde o hrubý odhad blízko průměru ligy.');
+  if(m.approx) n.push('Odhad z Elo ratingu' + (m.have_stats ? ' a ligových statistik' : '') + (m.elo ? ' (' + m.elo[0] + ' proti ' + m.elo[1] + ')' : '') + '.');
+  if(m.market_only) n.push('Bez modelu, vidíš jen kurzy trhu.');
+  if(!m.has_odds) n.push('Kurzy od sázkovek zatím nejsou, tipy se nepočítají.');
+  return out + n.map(t => '<p class="note">' + esc(t) + '</p>').join('');
 }
 
-function renderTabs(all, min){
+function tipLines(tips){
+  return tips.map(t => '<div class="tipc"><span class="ycard' + (t.suspicious ? ' s' : '') + '"></span><div class="tx"><b>' + esc(t.label) + '</b><span>' +
+    (t.suspicious ? 'Výhoda vypadá podezřele vysoká, model nejspíš něco neví (sestava, zranění). Ověř to.' : 'Při kurzu ' + fx(t.odds, 2) + ' model čeká výhodu ' + fx(t.ev * 100) + ' %.') +
+    '</span></div><div class="fig"><b>' + fx(t.odds, 2) + '</b><small>kurz</small></div>' +
+    (t.stake ? '<div class="fig"><b>' + fx(t.stake) + ' %</b><small>vklad z banku</small></div>' : '') + '</div>').join('');
+}
+function candLines(cs){
+  return cs.map(c => '<div class="cand"><span>' + esc(c.label) + '</span><span><b>' + pct(c.model) + '</b> pravděpodobnost, férový kurz ' + fx(c.fair, 2) +
+    ', vyplatí se od ' + fx(c.fair * 1.05, 2) + '</span></div>').join('');
+}
+
+function detailHtml(m){
+  const tips = tipsOf(m), cands = candsOf(m);
+  return '<div class="det">' +
+    (tips.length ? '<h3>Tipy v tomto zápase</h3>' + tipLines(tips) : '') +
+    (cands.length ? '<h3>Jistější sázky bez kurzu od sázkovky</h3>' + candLines(cands) +
+      '<p class="note">Zjisti kurz u své sázkovky. Vyplatí se, jen když je aspoň tak vysoký, jak je uvedeno.</p>' : '') +
+    figsHtml(m) + cmpHtml(m) + motsHtml(m) +
+    '<details class="more"><summary>Všechny trhy a vlastní kurz</summary>' + marketsTable(m) + '</details></div>';
+}
+
+/* ---- řádky */
+function probBar(m){
+  const g = k => m.markets.find(x => x.key === k);
+  const h = g('home'), d = g('draw'), a = g('away');
+  if(!h || !d || !a) return '';
+  const w = p => 'width:' + Math.max(p * 100, 2) + '%';
+  return '<div class="bar3"><i class="h" style="' + w(h.model) + '"></i><i class="d" style="' + w(d.model) + '"></i><i class="a" style="' + w(a.model) + '"></i></div>' +
+    '<div class="nums"><span class="nh">' + pct(h.model) + '</span><span class="nd">' + pct(d.model) + '</span><span class="na">' + pct(a.model) + '</span></div>';
+}
+function isOpen(k){ return S.open.has(k); }
+
+function tipRow(x){
+  const {m, i, t} = x, k = 't' + i + t.key, open = isOpen(k);
+  return '<article class="row' + (open ? ' open' : '') + '" data-k="' + esc(k) + '" data-i="' + i + '">' +
+    '<button class="head t" aria-expanded="' + open + '"><span class="ycard' + (t.suspicious ? ' s' : '') + '"></span>' +
+    '<span class="what"><b>' + esc(t.label) + '</b><span>' + esc(m.home) + ' – ' + esc(m.away) + '</span><span>' + esc(m.time) + '</span><span>' + esc(m.league) + '</span></span>' +
+    '<span class="fig"><b>' + fx(t.odds, 2) + '</b><small>kurz</small></span>' +
+    '<span class="fig ev"><b>+' + fx(t.ev * 100) + ' %</b><small>výhoda</small></span>' +
+    '<span class="fig st"><b>' + (t.stake ? fx(t.stake) + ' %' : '–') + '</b><small>vklad</small></span>' + CHEV +
+    (t.suspicious ? '<span class="warnline">Podezřele vysoká výhoda, ověř sestavy a zranění.</span>' : '') + '</button>' +
+    '<div class="body"' + (open ? '' : ' hidden') + '>' + (open ? detailHtml(m) : '') + '</div></article>';
+}
+function matchRow(m, i, showLg){
+  const k = 'm' + i, open = isOpen(k), n = tipsOf(m).length;
+  return '<article class="row' + (open ? ' open' : '') + '" data-k="' + k + '" data-i="' + i + '">' +
+    '<button class="head m" aria-expanded="' + open + '"><span><span class="time">' + esc(m.time) + '</span></span>' +
+    '<span class="teams"><b>' + esc(m.home) + '</b><span>' + esc(m.away) + '</span>' + (showLg ? '<span class="lg">' + esc(m.league) + '</span>' : '') + '</span>' +
+    '<span class="prob">' + probBar(m) + '</span>' +
+    '<span class="flag">' + (n ? '<span class="ycard" title="' + n + ' ' + pl(n, 'tip', 'tipy', 'tipů') + '"></span>' : '') + '</span>' + CHEV + '</button>' +
+    '<div class="body"' + (open ? '' : ' hidden') + '>' + (open ? detailHtml(m) : '') + '</div></article>';
+}
+
+/* ---- ovládací prvky */
+function chips(el, opts, cur, onpick){
+  $(el).innerHTML = opts.map(o => '<button class="chip" aria-pressed="' + (o[0] === cur) + '" data-v="' + o[0] + '">' + o[1] + '</button>').join('');
+  $(el).onclick = e => { const b = e.target.closest('button'); if(!b) return; onpick(parseFloat(b.dataset.v)); };
+}
+function drawControls(){
+  chips('#fMax', [[1.3, '1,30'], [1.5, '1,50'], [1.8, '1,80'], [0, 'bez limitu']], S.maxo, v => { S.maxo = v; savePrefs(); render(); });
+  chips('#fEv', [[0, 'jakákoli'], [0.03, '3 %'], [0.05, '5 %'], [0.08, '8 %']], S.minev, v => { S.minev = v; savePrefs(); render(); });
+  $('#vTips').classList.toggle('on', S.view === 'tips');
+  $('#vMatches').classList.toggle('on', S.view === 'matches');
+}
+function setView(v){ S.view = v; render(); }
+
+function renderTabs(all){
   const comps = DATA.competitions || [];
-  if(TAB !== 'all' && !comps.includes(TAB)) TAB = 'all';
-  const nTips = c => all.filter(m => m.league === c).reduce((n, m) => n + bestEv(m, min).length, 0);
-  let h = '<button class="tab' + (TAB === 'all' ? ' on' : '') + '" data-tab="all">Vše <span class="cnt">' + all.length + '</span></button>';
+  if(S.view !== 'matches' || comps.length < 2){ $('#tabs').innerHTML = ''; S.tab = 'all'; return; }
+  if(S.tab !== 'all' && !comps.includes(S.tab)) S.tab = 'all';
+  const tips = c => all.filter(m => m.league === c).reduce((n, m) => n + tipsOf(m).length, 0);
+  let h = '<button class="tab' + (S.tab === 'all' ? ' on' : '') + '" data-tab="all">Vše <span class="n">' + all.length + '</span></button>';
   comps.forEach(c => {
-    const t = nTips(c);
-    h += '<button class="tab' + (TAB === c ? ' on' : '') + '" data-tab="' + esc(c) + '">' + esc(c) + ' <span class="cnt">' +
-      all.filter(m => m.league === c).length + '</span>' + (t ? '<span class="dot">' + t + '</span>' : '') + '</button>';
+    h += '<button class="tab' + (S.tab === c ? ' on' : '') + '" data-tab="' + esc(c) + '">' + esc(c) + ' <span class="n">' +
+      all.filter(m => m.league === c).length + '</span>' + (tips(c) ? '<span class="mark" title="Jsou tu tipy"></span>' : '') + '</button>';
   });
   $('#tabs').innerHTML = h;
 }
 
-function tilesHtml(all, min){
-  let nTips = 0, best = null;
-  all.forEach(m => {
-    const t = bestEv(m, min);
-    nTips += t.length;
-    if(t.length && (!best || t[0].ev > best.ev)) best = {ev: t[0].ev, label: t[0].label, match: m.home + ' – ' + m.away};
-  });
-  return '<div class="tiles">' +
-    '<div class="tile"><span>Zápasů</span><b>' + all.length + '</b></div>' +
-    '<div class="tile"><span>Tipů nad prahem</span><b>' + nTips + '</b></div>' +
-    '<div class="tile"><span>Nejlepší EV</span><b class="' + (best ? 'g' : '') + '">' + (best ? '+' + (best.ev * 100).toFixed(1) + ' %' : '–') + '</b>' +
-    '<small>' + esc(best ? best.label + ' · ' + best.match : 'žádný tip nad zvoleným prahem') + '</small></div></div>' +
-    (DATA.skipped ? '<div class="small">' + DATA.skipped + ' zápasů vynecháno (málo dat o týmu).</div>' : '') + diagBlock();
-}
-
+/* ---- technické podrobnosti */
 function diagText(){
   const g = DATA && DATA.diag; if(!g) return '';
   const L = [];
@@ -1841,62 +1843,94 @@ function diagText(){
   if(un) L.push('Z lig, které aplikace nezobrazuje: ' + un);
   g.leagues.forEach(l => {
     L.push(l.league + ': ve zdroji ' + l.fixtures + ', spočítáno ' + l.modeled + ', historie ' + l.results + ' zápasů' + (l.last_result ? ' (poslední ' + l.last_result + ')' : ''));
-    l.skipped.forEach(s => L.push('   vynecháno: ' + s.match + ' – ' + s.reason));
+    l.skipped.forEach(s => L.push('   vynecháno: ' + s.match + ': ' + s.reason));
   });
   (g.hockey || []).forEach(x => L.push('Hokej: ' + x));
   (DATA.notes || []).forEach(n => L.push('Poznámka: ' + n));
   return L.join('\n');
 }
-function diagBlock(){
-  const t = diagText(); if(!t) return '';
-  return '<details class="help"><summary>Technické podrobnosti o zdroji</summary><pre class="diag" id="diagTxt">' + esc(t) +
-    '</pre><button class="btn" onclick="copyDiag()">Kopírovat</button></details>';
+function drawDiag(){
+  const t = diagText();
+  $('#diag').innerHTML = t ? '<details><summary>Technické podrobnosti o zdrojích dat</summary><pre class="diag" id="diagTxt">' + esc(t) +
+    '</pre><button class="btn" onclick="copyDiag()">Kopírovat</button></details>' : '';
 }
 function copyDiag(){ try{ navigator.clipboard.writeText($('#diagTxt').textContent); }catch(e){} }
 
+/* ---- hlavní vykreslení */
+function emptyHtml(title, text, extra){
+  return '<div class="empty"><div class="h2">' + title + '</div><p>' + text + '</p>' + (extra || '') + '</div>';
+}
 function render(){
   if(!DATA) return;
+  drawControls();
   if(DATA.error){ $('#list').innerHTML = ''; $('#status').innerHTML = '<div class="notice warn">' + ICON_WARN + '<div>' + esc(DATA.error) + '</div></div>'; return; }
   $('#status').innerHTML = (DATA.notes || []).map(n => '<div class="notice warn">' + ICON_WARN + '<div>' + esc(n) + '</div></div>').join('');
-  const min = parseFloat($('#minEdge').value);
-  const only = $('#onlyTips').checked;
-  const all = DATA.matches;
+  drawDiag();
+  const all = DATA.matches, word = dayWord(DATA.date);
+  const tips = all.length ? allTips() : [];
+  $('#nTips').textContent = tips.length || ''; $('#nMatches').textContent = all.length || '';
+
   if(!all.length){
-    $('#sum').innerHTML = ''; $('#tabs').innerHTML = '';
-    let h = '<div class="empty"><div class="ei">📅</div><div class="et">Žádné zápasy pro tento den</div><div>' + esc(DATA.message || '') + '</div>';
+    $('#tabs').innerHTML = '';
+    let extra = '';
     if(DATA.available_dates && DATA.available_dates.length){
-      h += '<div class="small" style="margin-top:14px">Zdroj má zápasy pro tyto dny:</div><div class="dates">' +
-        DATA.available_dates.map(d => '<button class="btn" data-date="' + esc(d) + '">' + esc(d) + '</button>').join('') + '</div>';
+      extra = '<p>Zdroj má zápasy na tyto dny:</p><div class="acts">' + DATA.available_dates.map(d => '<button class="btn" data-date="' + esc(d) + '">' + esc(dayWord(d) === 'dnes' || dayWord(d) === 'zítra' ? dayWord(d) + ' (' + d + ')' : d) + '</button>').join('') + '</div>';
     }
-    h += '</div><div class="hint">Aplikace zobrazuje Premier League, Championship, 1. a 2. Bundesligu, La Ligu, Segundu a evropské poháry. ' +
-      'Česká liga a další soutěže zatím nejsou podporované.</div>';
-    $('#list').innerHTML = h + diagBlock();
+    $('#list').innerHTML = emptyHtml('Na ' + word + ' nemáme žádné zápasy', esc(DATA.message || '') +
+      ' Aplikace zobrazuje Premier League, Championship, 1. a 2. Bundesligu, La Ligu, Segundu, evropské poháry a českou hokejovou extraligu. Česká fotbalová liga zatím chybí.', extra);
     return;
   }
-  $('#sum').innerHTML = tilesHtml(all, min);
-  renderTabs(all, min);
+  renderTabs(all);
 
-  let ms = TAB === 'all' ? all.slice() : all.filter(m => m.league === TAB);
-  if(only) ms = ms.filter(m => bestEv(m, min).length || candidates(m).length);
-  if($('#sortBy').value === 'best'){
-    ms.sort((a, b) => {
-      const ea = (bestEv(a, min)[0] || {ev: -9}).ev, eb = (bestEv(b, min)[0] || {ev: -9}).ev;
-      return eb - ea || a.time.localeCompare(b.time);
-    });
-  } else {
-    ms.sort((a, b) => a.time.localeCompare(b.time));
+  if(S.view === 'tips'){
+    const cands = allCands();
+    let h = '<div class="h2">Tipy na ' + esc(word) + '</div><p class="lead">' +
+      (tips.length ? 'Z ' + all.length + ' ' + pl(all.length, 'zápasu', 'zápasů', 'zápasů') + ' splňuje zvolené filtry ' + tips.length + ' ' + pl(tips.length, 'sázka', 'sázky', 'sázek') + '. Nejlepší jsou nahoře.'
+        : 'Zvolené filtry teď nesplňuje žádná sázka.') + '</p>';
+    if(tips.length){
+      h += '<div class="list">' + tips.map(tipRow).join('') + '</div>';
+    } else {
+      h += '<div class="acts" style="margin-bottom:6px">' +
+        (S.maxo && S.maxo < 1.8 ? '<button class="btn" data-set="maxo" data-v="1.8">Povolit kurz do 1,80</button>' : '') +
+        (S.maxo ? '<button class="btn" data-set="maxo" data-v="0">Zrušit limit kurzu</button>' : '') +
+        (S.minev > 0 ? '<button class="btn" data-set="minev" data-v="0">Nechtít žádnou výhodu</button>' : '') +
+        '<button class="btn" data-go="matches">Projít všechny zápasy</button></div>';
+    }
+    if(cands.length){
+      h += '<div class="sect"><div class="h2">Jistější sázky bez kurzu od sázkovky</div><p class="lead">Model u nich vidí aspoň 70 % šanci. Kurz ještě nemáme, zjisti ho u své sázkovky.</p><div class="list">' +
+        cands.map(x => {
+          const k = 'c' + x.i + x.c.key, open = isOpen(k);
+          return '<article class="row' + (open ? ' open' : '') + '" data-k="' + esc(k) + '" data-i="' + x.i + '"><button class="head t" aria-expanded="' + open + '">' +
+            '<span></span><span class="what"><b>' + esc(x.c.label) + '</b><span>' + esc(x.m.home) + ' – ' + esc(x.m.away) + '</span><span>' + esc(x.m.time) + '</span></span>' +
+            '<span class="fig"><b>' + pct(x.c.model) + '</b><small>pravděpodobnost</small></span>' +
+            '<span class="fig ev"><b>' + fx(x.c.fair * 1.05, 2) + '</b><small>vyplatí se od</small></span><span class="fig st"></span>' + CHEV + '</button>' +
+            '<div class="body"' + (open ? '' : ' hidden') + '>' + (open ? detailHtml(x.m) : '') + '</div></article>';
+        }).join('') + '</div></div>';
+    }
+    $('#list').innerHTML = h;
+    return;
   }
-  $('#list').innerHTML = ms.map(m => cardHtml(m, min)).join('') ||
-    '<div class="empty"><div class="ei">🔍</div><div class="et">Žádný zápas s tipem</div><div>Zkus snížit Min. EV nebo vypnout filtr „Jen s tipem“.</div></div>';
+
+  let ms = (S.tab === 'all' ? all.map((m, i) => [m, i]) : all.map((m, i) => [m, i]).filter(p => p[0].league === S.tab));
+  ms.sort((a, b) => a[0].time.localeCompare(b[0].time));
+  $('#list').innerHTML = '<div class="h2">Zápasy na ' + esc(word) + '</div><p class="lead">' + ms.length + ' ' + pl(ms.length, 'zápas', 'zápasy', 'zápasů') +
+    '. Kliknutím na zápas rozbalíš statistiky týmů, motivaci a všechny trhy.</p><div class="list">' +
+    ms.map(p => matchRow(p[0], p[1], S.tab === 'all')).join('') + '</div>';
 }
 
-$('#tabs').addEventListener('click', e => {
-  const b = e.target.closest('button'); if(!b) return;
-  TAB = b.dataset.tab; render();
-});
+/* ---- události */
+$('#tabs').addEventListener('click', e => { const b = e.target.closest('button'); if(!b) return; S.tab = b.dataset.tab; render(); });
 $('#list').addEventListener('click', e => {
-  const b = e.target.closest('button[data-date]'); if(!b) return;
-  $('#date').value = b.dataset.date; load();
+  const d = e.target.closest('button[data-date]');
+  if(d){ $('#date').value = d.dataset.date; load(); return; }
+  const s = e.target.closest('button[data-set]');
+  if(s){ S[s.dataset.set] = parseFloat(s.dataset.v); savePrefs(); render(); return; }
+  const g = e.target.closest('button[data-go]');
+  if(g){ setView(g.dataset.go); return; }
+  const h = e.target.closest('.head'); if(!h) return;
+  const row = h.closest('.row'), k = row.dataset.k, body = row.querySelector('.body');
+  if(S.open.has(k)){ S.open.delete(k); row.classList.remove('open'); body.hidden = true; body.innerHTML = ''; h.setAttribute('aria-expanded', 'false'); }
+  else { S.open.add(k); row.classList.add('open'); body.innerHTML = detailHtml(DATA.matches[parseInt(row.dataset.i, 10)]); body.hidden = false; h.setAttribute('aria-expanded', 'true'); }
 });
 
 async function initApp(){
@@ -1905,7 +1939,7 @@ async function initApp(){
   CFG = await api('/api/settings');
   if(CFG.error) return;
   applyCfg();
-  if(CFG.note) showUpd('⚠ ' + esc(CFG.note));
+  if(CFG.note) showUpd(esc(CFG.note));
   else if(CFG.can_update && CFG.update_url) checkUpdate(true);
 }
 initApp();
