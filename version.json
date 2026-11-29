@@ -1,6 +1,6 @@
 {
-  "version": "1.4.1",
+  "version": "1.4.2",
   "url": "https://raw.githubusercontent.com/patrisproky-blip/sazkovy-skener/main/app_core.py",
-  "sha256": "b368c34ab12839d969e9d38a321a05cd9881b1c15136c29bdac92726ffbedc48",
-  "notes": "Hokej se zobrazí i s málo historie (hrubý odhad), jasnější hlášení"
+  "sha256": "cb28a678dc0c4af2760a1f0f8d901c2b81eb929c6480f1840c00bd6b9e05f441",
+  "notes": "Diagnostika hokeje v technických podrobnostech"
 }

@@ -35,7 +35,7 @@ from datetime import datetime, date, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 BASE = "https://www.football-data.co.uk"
-APP_VERSION = "1.4.1"
+APP_VERSION = "1.4.2"
 DATA_DIR = os.environ.get("SAZKOVY_DATA") or os.path.dirname(os.path.abspath(__file__))
 CACHE_DIR = os.path.join(DATA_DIR, "cache")
 CONFIG_PATH = os.path.join(DATA_DIR, "config.json")
@@ -86,6 +86,7 @@ HOCKEY_LEAGUE_ID = 4923
 HOCKEY_TTL = 3 * 3600
 HOCKEY_LINES = (4.5, 5.5, 6.5)
 HOCKEY_PATH = os.path.join(DATA_DIR, "hockey_history.json")
+HOCKEY_INFO = []   # řádky diagnostiky posledního načtení hokeje
 # Zóny tabulky (orientační): first = počet míst "titul / přímý postup", mid = poslední příčka
 # evropských pohárů / baráže o postup, rel = počet sestupových (a barážových) míst, second = druhá liga
 ZONES = {
@@ -885,13 +886,18 @@ def load_hockey(today):
     except (OSError, ValueError):
         store = {}
     got, seen_any = {}, False
+    HOCKEY_INFO.clear()
     cur, prev = hockey_season(today)
     for path in (f"eventsseason.php?id={HOCKEY_LEAGUE_ID}&s={cur}", f"eventsseason.php?id={HOCKEY_LEAGUE_ID}&s={prev}",
                  f"eventspastleague.php?id={HOCKEY_LEAGUE_ID}", f"eventsnextleague.php?id={HOCKEY_LEAGUE_ID}"):
         data = _sportsdb(path)
+        label = path.split("?")[0] + ("" if "season" not in path else " " + path.split("s=")[-1])
         if not data:
+            HOCKEY_INFO.append(f"{label}: bez odpovědi / není JSON")
             continue
-        for ev in (data.get("events") or data.get("results") or []):
+        evs = data.get("events") or data.get("results") or []
+        HOCKEY_INFO.append(f"{label}: {len(evs)} událostí" + ("" if evs else f" (odpověď: {str(data)[:120]})"))
+        for ev in evs:
             if not isinstance(ev, dict) or not ev.get("idEvent"):
                 continue
             seen_any = True
@@ -921,6 +927,7 @@ def load_hockey(today):
         if e.get("hg") is not None and e.get("ag") is not None and utc.date() <= today:
             matches.append({"date": utc.date(), "home": e["h"], "away": e["a"], "hg": e["hg"], "ag": e["ag"]})
     matches.sort(key=lambda m: m["date"])
+    HOCKEY_INFO.append(f"uloženo celkem {len(events)} zápasů, odehraných {len(matches)}")
     return matches, events, notes
 
 
@@ -1135,6 +1142,7 @@ def tips_for(target):
 
     out.sort(key=lambda m: m["time"])
     order = list(LEAGUES.values()) + list(CUPS.values()) + [HOCKEY_NAME]
+    diag["hockey"] = list(HOCKEY_INFO)
     res = {"matches": out, "skipped": skipped, "date": target.isoformat(), "notes": notes, "diag": diag,
            "competitions": [c for c in order if any(m["league"] == c for m in out)]}
     if not out:
@@ -1794,7 +1802,7 @@ function tilesHtml(all, min){
     '<div class="tile"><span>Tipů nad prahem</span><b>' + nTips + '</b></div>' +
     '<div class="tile"><span>Nejlepší EV</span><b class="' + (best ? 'g' : '') + '">' + (best ? '+' + (best.ev * 100).toFixed(1) + ' %' : '–') + '</b>' +
     '<small>' + esc(best ? best.label + ' · ' + best.match : 'žádný tip nad zvoleným prahem') + '</small></div></div>' +
-    (DATA.skipped ? '<div class="small">' + DATA.skipped + ' zápasů vynecháno (málo dat o týmu).</div>' + diagBlock() : '');
+    (DATA.skipped ? '<div class="small">' + DATA.skipped + ' zápasů vynecháno (málo dat o týmu).</div>' : '') + diagBlock();
 }
 
 function diagText(){
@@ -1809,6 +1817,7 @@ function diagText(){
     L.push(l.league + ': ve zdroji ' + l.fixtures + ', spočítáno ' + l.modeled + ', historie ' + l.results + ' zápasů' + (l.last_result ? ' (poslední ' + l.last_result + ')' : ''));
     l.skipped.forEach(s => L.push('   vynecháno: ' + s.match + ' – ' + s.reason));
   });
+  (g.hockey || []).forEach(x => L.push('Hokej: ' + x));
   (DATA.notes || []).forEach(n => L.push('Poznámka: ' + n));
   return L.join('\n');
 }
