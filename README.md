@@ -1,8 +1,8 @@
 # Sázkový skener
 
 Okenní aplikace pro Windows: vybereš den a ukáže zápasy, kde model vidí hodnotu proti kurzům
-(Premier League, Championship, Bundesliga, 2. Bundesliga, La Liga, Segunda, Liga mistrů,
-Evropská a Konferenční liga).
+(Premier League, Championship, Bundesliga, 2. Bundesliga, La Liga, Segunda, Serie A a B, Ligue 1, Eredivisie,
+Primeira Liga, belgická, turecká, skotská a řecká liga, Liga mistrů, Evropská a Konferenční liga).
 
 ## Co aplikace ukazuje
 
@@ -17,6 +17,7 @@ Evropská a Konferenční liga).
   (kromě hlavních lig i Itálie, Francie, Nizozemsko, Portugalsko, Belgie, Turecko a Skotsko, jen jako zdroj dat).
   Tým, který v těchto datech nenajdeme, zůstane jen s Elo ratingem a kurzy.
 - Hokej: česká extraliga (záložka „Hokej – Česká extraliga“). Výsledek za 60 minut, vítěz včetně prodloužení, Over/Under 4.5/5.5/6.5 gólu, oba týmy skórují, očekávaný počet gólů a průměry za 10 zápasů.
+  Pozor: zdarma API TheSportsDB vrací jen asi 15 zápasů na sezónu, takže rozpis extraligy je neúplný a dnešní zápasy tam často nejsou. Hokej proto zatím nespoléhej.
   Data jdou z TheSportsDB (zdarma, bez kurzů, takže je vidět jen férový kurz). API dává jen výřez zápasů, proto si aplikace historii ukládá a s každým spuštěním ji doplňuje; model naběhne, až je uloženo aspoň 30 zápasů. Motivace u hokeje chybí.
 - Filtr „Max. kurz“ (výchozí 1.50): ukáže jen tipy s kurzem do limitu. U trhů bez kurzu od sázkovky (Over 1.5, dvojitá šance…) přidá „jistější sázky“ s pravděpodobností od 70 %, férovým kurzem a kurzem, od kterého se vyplatí.
 - Nový vzhled: horní lišta s dnem, přepínač „Tipy“ / „Všechny zápasy“, filtry Kurz nejvýš a Výhoda aspoň jako tlačítka, tipy seřazené od nejlepšího (žlutá karta = tip, červená = podezřele vysoká výhoda), detail zápasu se rozbalí kliknutím. Světlý i tmavý režim.

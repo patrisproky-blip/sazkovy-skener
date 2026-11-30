@@ -35,7 +35,7 @@ from datetime import datetime, date, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 BASE = "https://www.football-data.co.uk"
-APP_VERSION = "1.8.0"
+APP_VERSION = "1.8.1"
 DATA_DIR = os.environ.get("SAZKOVY_DATA") or os.path.dirname(os.path.abspath(__file__))
 CACHE_DIR = os.path.join(DATA_DIR, "cache")
 CONFIG_PATH = os.path.join(DATA_DIR, "config.json")
@@ -52,6 +52,15 @@ LEAGUES = {
     "D2": "Německo – 2. Bundesliga",
     "SP1": "Španělsko – La Liga",
     "SP2": "Španělsko – Segunda",
+    "I1": "Itálie – Serie A",
+    "I2": "Itálie – Serie B",
+    "F1": "Francie – Ligue 1",
+    "N1": "Nizozemsko – Eredivisie",
+    "P1": "Portugalsko – Primeira Liga",
+    "B1": "Belgie – Pro League",
+    "T1": "Turecko – Süper Lig",
+    "SC0": "Skotsko – Premiership",
+    "G1": "Řecko – Super League",
 }
 
 # Evropské poháry v The Odds API
@@ -96,7 +105,8 @@ ZONES = {
     "D2": {"first": 2, "mid": 3, "rel": 3, "second": True},
     "SP1": {"first": 1, "mid": 7, "rel": 3, "second": False},
     "SP2": {"first": 2, "mid": 6, "rel": 4, "second": True},
-    # ligy níže se nezobrazují jako záložky, slouží jen k nalezení statistik týmů z pohárů
+    "I2": {"first": 2, "mid": 8, "rel": 4, "second": True},
+    "G1": {"first": 1, "mid": 4, "rel": 2, "second": False},
     "I1": {"first": 1, "mid": 6, "rel": 3, "second": False},
     "F1": {"first": 1, "mid": 5, "rel": 3, "second": False},
     "N1": {"first": 1, "mid": 5, "rel": 3, "second": False},
@@ -105,15 +115,7 @@ ZONES = {
     "T1": {"first": 1, "mid": 5, "rel": 3, "second": False},
     "SC0": {"first": 1, "mid": 6, "rel": 2, "second": False, "total": 38},
 }
-EXTRA_STAT_LEAGUES = {
-    "I1": "Itálie – Serie A",
-    "F1": "Francie – Ligue 1",
-    "N1": "Nizozemsko – Eredivisie",
-    "P1": "Portugalsko – Primeira Liga",
-    "B1": "Belgie – Pro League",
-    "T1": "Turecko – Süper Lig",
-    "SC0": "Skotsko – Premiership",
-}
+EXTRA_STAT_LEAGUES = {}   # dřív ligy jen pro statistiky z pohárů, teď jsou všechny mezi LEAGUES
 ALL_LEAGUES = {**LEAGUES, **EXTRA_STAT_LEAGUES}
 
 
@@ -1184,7 +1186,7 @@ def tips_for(target):
         h_out, h_skipped, h_notes = [], 0, [f"Hokej: chyba při zpracování ({type(e).__name__})."]
     out += h_out
     skipped += h_skipped
-    notes += h_notes
+    HOCKEY_INFO.extend(h_notes)   # hokej hlásí jen v technických podrobnostech
 
     out.sort(key=lambda m: m["time"])
     order = list(LEAGUES.values()) + list(CUPS.values()) + [HOCKEY_NAME]
@@ -1696,7 +1698,7 @@ HTML = r"""<!doctype html>
     </div>
     <div class="bt">
       <b>Zpětný test modelu</b>
-      <p class="dim">Projde odehrané zápasy této sezóny, pro každý spočítá model jen z dat před ním a porovná ho s kurzy sázkovek. Podle toho nastaví, nakolik aplikace věří modelu a nakolik trhu, a ukáže, jak by dopadly sázky podle jejích pravidel. Trvá asi minutu.</p>
+      <p class="dim">Projde odehrané zápasy této sezóny, pro každý spočítá model jen z dat před ním a porovná ho s kurzy sázkovek. Podle toho nastaví, nakolik aplikace věří modelu a nakolik trhu, a ukáže, jak by dopadly sázky podle jejích pravidel. Trvá několik minut.</p>
       <div class="acts"><button class="btn" id="btRun" onclick="runBacktest()">Spustit zpětný test</button>
         <button class="btn" id="btReset" onclick="resetBacktest()" hidden>Vrátit výchozí nastavení</button></div>
       <div id="btOut" class="btout"></div>
@@ -2131,7 +2133,7 @@ function render(){
       extra = '<p>Zdroj má zápasy na tyto dny:</p><div class="acts">' + DATA.available_dates.map(d => '<button class="btn" data-date="' + esc(d) + '">' + esc(dayWord(d) === 'dnes' || dayWord(d) === 'zítra' ? dayWord(d) + ' (' + d + ')' : d) + '</button>').join('') + '</div>';
     }
     $('#list').innerHTML = emptyHtml('Na ' + word + ' nemáme žádné zápasy', esc(DATA.message || '') +
-      ' Aplikace zobrazuje Premier League, Championship, 1. a 2. Bundesligu, La Ligu, Segundu, evropské poháry a českou hokejovou extraligu. Česká fotbalová liga zatím chybí.', extra);
+      ' Aplikace zobrazuje anglické, německé, španělské, italské, francouzské, nizozemské, portugalské, belgické, turecké, skotské a řecké ligy a evropské poháry. Česká fotbalová liga zatím chybí.', extra);
     return;
   }
   renderTabs(all);

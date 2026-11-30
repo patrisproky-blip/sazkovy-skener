@@ -1,6 +1,6 @@
 {
-  "version": "1.8.0",
+  "version": "1.8.1",
   "url": "https://raw.githubusercontent.com/patrisproky-blip/sazkovy-skener/main/app_core.py",
-  "sha256": "aaa52c6fe852d8b674011d6ff3f6781da5bde1d354b4d11fc97c1f6466d16a52",
-  "notes": "Zpětný test modelu a automatické nastavení váhy trhu"
+  "sha256": "bd1c997c60a7756d4b95a62cb37345ec18af5f4cbe4ea1820a97d0c14ba45e7d",
+  "notes": "Další ligy: Itálie, Francie, Nizozemsko, Portugalsko, Belgie, Turecko, Skotsko, Řecko"
 }
