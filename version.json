@@ -1,6 +1,6 @@
 {
-  "version": "2.0.1",
+  "version": "2.1.0",
   "url": "https://raw.githubusercontent.com/patrisproky-blip/sazkovy-skener/main/app_core.py",
-  "sha256": "7405bd37a4b4fb8a5892a93df6f33acb62c01572c2d861e05a16bc3521ec14d0",
-  "notes": "Barevný vzhled na černém pozadí, bez mobilního zobrazení"
+  "sha256": "f6b5bd6842c2c930c599bd9161568c2b2b28fb0e1a5bed882fba87afa2d9f061",
+  "notes": "Nová záložka Moje tikety: vyber sázky, doplň svůj kurz a vklad, tiket se po zápasech sám vyhodnotí"
 }
