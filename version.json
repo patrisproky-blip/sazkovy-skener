@@ -1,6 +1,6 @@
 {
-  "version": "1.7.0",
+  "version": "1.8.0",
   "url": "https://raw.githubusercontent.com/patrisproky-blip/sazkovy-skener/main/app_core.py",
-  "sha256": "bc6b3b7c8da1daafab7f73744eeeba07c464ccdd71049b77d9e426eeec65077a",
-  "notes": "Nové trhy, nejlepší kurz na trhu, tikety, vklad v Kč"
+  "sha256": "aaa52c6fe852d8b674011d6ff3f6781da5bde1d354b4d11fc97c1f6466d16a52",
+  "notes": "Zpětný test modelu a automatické nastavení váhy trhu"
 }

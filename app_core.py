@@ -35,7 +35,7 @@ from datetime import datetime, date, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 BASE = "https://www.football-data.co.uk"
-APP_VERSION = "1.7.0"
+APP_VERSION = "1.8.0"
 DATA_DIR = os.environ.get("SAZKOVY_DATA") or os.path.dirname(os.path.abspath(__file__))
 CACHE_DIR = os.path.join(DATA_DIR, "cache")
 CONFIG_PATH = os.path.join(DATA_DIR, "config.json")
@@ -190,6 +190,7 @@ def load_results(div, today):
                                 "hy": _int(r, "HY"), "ay": _int(r, "AY"),   # žluté karty
                                 "hc": _int(r, "HC"), "ac": _int(r, "AC"),   # rohy
                                 "hf": _int(r, "HF"), "af": _int(r, "AF"),   # fauly
+                                "odds": get_1x2(r), "ou": get_ou(r),        # kurzy (pro zpětný test)
                                 "cur": code == codes[0]})                   # aktuální sezóna
     matches.sort(key=lambda m: m["date"])
     return matches
@@ -538,7 +539,9 @@ MARKETS = [  # (klíč, popis, skupina)
 LABELS = {k: label for k, label, _ in MARKETS}
 
 
-def evaluate(pred, row, mw=MARKET_WEIGHT):
+def evaluate(pred, row, mw=None):
+    if mw is None:
+        mw = calib_weight()
     odds = {}
     o1 = get_1x2(row)
     ou = get_ou(row)
@@ -1204,6 +1207,125 @@ def tips_for(target):
     return res
 
 
+
+# ------------------------------------------------------------ zpětný test ----
+BT_STATE = {"running": False, "progress": "", "error": None}
+BT_LOCK = threading.Lock()
+
+
+def calib_weight():
+    """Váha trhu: výsledek zpětného testu, pokud je z dost zápasů, jinak výchozí hodnota."""
+    try:
+        c = load_config().get("calib")
+        if isinstance(c, dict) and int(c.get("n", 0)) >= 150:
+            return min(0.95, max(0.2, float(c["w"])))
+    except (TypeError, ValueError):
+        pass
+    return MARKET_WEIGHT
+
+
+def _roi(bets):
+    n = len(bets)
+    return {"n": n, "roi": round(sum(b[1] for b in bets) / n, 4) if n else None}
+
+
+def run_backtest(today, progress=lambda t: None):
+    """Projde odehrané zápasy aktuální sezóny. Model se pro každý zápas počítá jen z dat před ním.
+    Hledá váhu trhu s nejnižší chybou a ukáže, jak by dopadly sázky podle našich pravidel."""
+    samples = []
+    for k, (div, name) in enumerate(LEAGUES.items(), 1):
+        progress(f"Počítám {name} ({k}/{len(LEAGUES)})…")
+        ms = load_results(div, today)
+        idx = [i for i, m in enumerate(ms) if m["cur"] and m.get("odds")][-250:]
+        model, last = None, None
+        for i in idx:
+            m = ms[i]
+            if last is None or (m["date"] - last).days >= 7:
+                model = build_model([x for x in ms[:i] if x["date"] < m["date"]], m["date"])
+                last = m["date"]
+            if not model:
+                continue
+            pred = predict(model, m["home"], m["away"])
+            if not pred:
+                continue
+            fk = fair_probs(m["odds"])
+            out3 = 0 if m["hg"] > m["ag"] else (1 if m["hg"] == m["ag"] else 2)
+            row = {"m3": [pred["p"]["home"], pred["p"]["draw"], pred["p"]["away"]],
+                   "k3": [fk["home"], fk["draw"], fk["away"]],
+                   "o3": [m["odds"]["home"], m["odds"]["draw"], m["odds"]["away"]], "out3": out3, "ou": None}
+            if m.get("ou"):
+                fo = fair_probs(m["ou"])
+                row["ou"] = {"m": [pred["p"]["over25"], pred["p"]["under25"]], "k": [fo["over25"], fo["under25"]],
+                             "o": [m["ou"]["over25"], m["ou"]["under25"]], "out": 0 if m["hg"] + m["ag"] >= 3 else 1}
+            samples.append(row)
+    n = len(samples)
+    if n < 60:
+        raise UpdateError(f"Pro test je v datech málo odehraných zápasů s kurzy ({n}). Zkus to později nebo zkontroluj připojení.")
+
+    def loss(w):
+        t = 0.0
+        for r in samples:
+            t += -math.log(max((1 - w) * r["m3"][r["out3"]] + w * r["k3"][r["out3"]], 1e-9))
+            if r["ou"]:
+                o = r["ou"]
+                t += -math.log(max((1 - w) * o["m"][o["out"]] + w * o["k"][o["out"]], 1e-9))
+        return t / n
+
+    grid = [i / 20 for i in range(21)]
+    losses = {w: loss(w) for w in grid}
+    best = min(grid, key=lambda w: losses[w])
+
+    def bets_for(w):
+        res = []
+        for r in samples:
+            legs = [(r["m3"][j], r["k3"][j], r["o3"][j], j == r["out3"]) for j in range(3)]
+            if r["ou"]:
+                o = r["ou"]
+                legs += [(o["m"][j], o["k"][j], o["o"][j], j == o["out"]) for j in range(2)]
+            for pm, pk, odds, won in legs:
+                used = (1 - w) * pm + w * pk
+                ev = used * odds - 1
+                if 0.03 <= ev <= SUSPICIOUS_EV:
+                    res.append((odds, (odds - 1) if won else -1.0))
+        return res
+
+    mine = bets_for(best)
+    return {"n": n, "w": best, "date": today.isoformat(),
+            "ll_model": round(losses[0.0], 4), "ll_market": round(losses[1.0], 4), "ll_best": round(losses[best], 4),
+            "bets": _roi(mine), "bets_low": _roi([b for b in mine if b[0] <= 1.5]),
+            "bets_model_only": _roi(bets_for(0.0))}
+
+
+def _bt_thread():
+    try:
+        res = run_backtest(date.today(), lambda t: BT_STATE.update(progress=t))
+        cfg = load_config()
+        cfg["calib"] = res
+        save_config(cfg)
+        BT_STATE.update(error=None, progress="Hotovo.")
+    except UpdateError as e:
+        BT_STATE.update(error=str(e), progress="")
+    except Exception as e:  # noqa
+        BT_STATE.update(error=f"Test selhal: {e}", progress="")
+    finally:
+        BT_STATE["running"] = False
+
+
+def start_backtest():
+    with BT_LOCK:
+        if BT_STATE["running"]:
+            return False
+        BT_STATE.update(running=True, error=None, progress="Stahuji data…")
+    threading.Thread(target=_bt_thread, daemon=True).start()
+    return True
+
+
+def backtest_status():
+    c = load_config().get("calib")
+    return {"running": BT_STATE["running"], "progress": BT_STATE["progress"], "error": BT_STATE["error"],
+            "result": c if isinstance(c, dict) else None, "weight": calib_weight(), "default": MARKET_WEIGHT}
+
+
 # ------------------------------------------------- nastavení a aktualizace ----
 class UpdateError(Exception):
     pass
@@ -1528,6 +1650,10 @@ HTML = r"""<!doctype html>
   footer summary{cursor:pointer;font-weight:600;color:var(--txt)}
   footer ul{margin:10px 0 0;padding-left:20px}
   footer li{margin-bottom:6px}
+  .bt{border-top:1px solid var(--line);margin:4px 0 14px;padding-top:12px}
+  .bt p{margin:4px 0 10px;font-size:13px}
+  .btout{margin-top:10px;font-size:14px}
+  .btout .box{margin:0 8px 8px 0}
   .diag{white-space:pre-wrap;word-break:break-word;font:12px/1.55 ui-monospace,Consolas,"Cascadia Mono",monospace;
     background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin:10px 0}
 </style>
@@ -1567,6 +1693,13 @@ HTML = r"""<!doctype html>
     <div class="grid2">
       <label class="lbl">Můj bank v Kč (u tipů pak uvidíš vklad v korunách, zůstává jen v tomto zařízení)
         <input class="field" type="number" min="0" step="100" id="bank" placeholder="např. 5000"></label>
+    </div>
+    <div class="bt">
+      <b>Zpětný test modelu</b>
+      <p class="dim">Projde odehrané zápasy této sezóny, pro každý spočítá model jen z dat před ním a porovná ho s kurzy sázkovek. Podle toho nastaví, nakolik aplikace věří modelu a nakolik trhu, a ukáže, jak by dopadly sázky podle jejích pravidel. Trvá asi minutu.</p>
+      <div class="acts"><button class="btn" id="btRun" onclick="runBacktest()">Spustit zpětný test</button>
+        <button class="btn" id="btReset" onclick="resetBacktest()" hidden>Vrátit výchozí nastavení</button></div>
+      <div id="btOut" class="btout"></div>
     </div>
     <button class="btn fill" onclick="saveSettings()">Uložit nastavení</button> <span id="setMsg" class="dim"></span>
   </section>
@@ -1639,7 +1772,38 @@ function toggleTheme(){
   try{ localStorage.setItem('theme', next); }catch(e){}
 }
 function showUpd(html){ const u = $('#upd'); u.hidden = !html; u.innerHTML = html || ''; }
-function toggleSettings(){ const s = $('#settings'); s.hidden = !s.hidden; }
+function toggleSettings(){ const s = $('#settings'); s.hidden = !s.hidden; if(!s.hidden) pollBacktest(); }
+let BTTIMER = null;
+function roiTxt(b){ return !b || !b.n ? 'žádné sázky' : b.n + ' ' + pl(b.n, 'sázka', 'sázky', 'sázek') + (b.roi >= 0 ? ', zisk +' : ', ztráta ') + fx(Math.abs(b.roi) * 100) + '\u00a0% z vkladu'; }
+function btHtml(st){
+  let h = '';
+  if(st.running) h += '<p class="dim">' + esc(st.progress || 'Počítám…') + '</p>';
+  if(st.error) h += '<p>' + esc(st.error) + '</p>';
+  const r = st.result;
+  if(r){
+    const better = r.ll_best < r.ll_market - 1e-4;
+    h += '<div class="figs"><div class="box"><b>' + r.n + '</b><small>otestovaných zápasů</small></div>' +
+      '<div class="box"><b>' + Math.round(r.w * 100) + '\u00a0%</b><small>váha trhu, kterou teď aplikace používá</small></div></div>' +
+      '<p>' + (better ? 'Mix modelu a trhu je přesnější než samotné kurzy.' : 'Samotné kurzy jsou přesnější než model, proto aplikace trhu věří víc.') +
+      ' Chyba (nižší je lepší): model ' + fx(r.ll_model, 3) + ', kurzy ' + fx(r.ll_market, 3) + ', mix ' + fx(r.ll_best, 3) + '.</p>' +
+      '<p>Kdybys vsázel tipy s výhodou aspoň 3\u00a0%: ' + roiTxt(r.bets) + '.<br>Z toho jen s kurzem do 1,50: ' + roiTxt(r.bets_low) +
+      '.<br>Kdyby aplikace věřila jen modelu: ' + roiTxt(r.bets_model_only) + '.</p>' +
+      '<p class="dim">Test z minulosti nic nezaručuje a je spočítaný na stejných datech, podle kterých se váha vybírala. Bere průměrné kurzy, ne nejvyšší.</p>';
+  }
+  return h;
+}
+async function pollBacktest(){
+  const st = await api('/api/backtest');
+  if(st.error && !st.running && !st.result && !st.progress && st.error === 'Chyba spojení s aplikací.') return;
+  $('#btOut').innerHTML = btHtml(st);
+  $('#btRun').disabled = !!st.running;
+  $('#btReset').hidden = !(st.result);
+  clearTimeout(BTTIMER);
+  if(st.running) BTTIMER = setTimeout(pollBacktest, 1500);
+  else if(st.result){ render(); }
+}
+async function runBacktest(){ $('#btOut').innerHTML = '<p class="dim">Spouštím…</p>'; $('#btRun').disabled = true; await api('/api/backtest/start', {}); pollBacktest(); }
+async function resetBacktest(){ await api('/api/backtest/reset', {}); pollBacktest(); }
 function applyCfg(){
   $('#ver').textContent = 'verze ' + CFG.version;
   $('#updUrl').value = CFG.update_url || '';
@@ -2103,6 +2267,10 @@ class Handler(BaseHTTPRequestHandler):
                 traceback.print_exc()
                 res = {"error": f"Chyba při výpočtu: {e}", "matches": []}
             self._json(200, res)
+        elif url.path == "/api/backtest":
+            if not self._allowed(True):
+                return
+            self._json(200, backtest_status())
         elif url.path == "/api/settings":
             if not self._allowed(True):
                 return
@@ -2149,6 +2317,13 @@ class Handler(BaseHTTPRequestHandler):
                     if not re.fullmatch(r"[A-Za-z0-9_-]{8,80}", k):
                         raise UpdateError("Klíč má neplatný tvar.")
                     cfg["odds_api_key"] = k
+                save_config(cfg)
+                self._json(200, {"ok": True})
+            elif path == "/api/backtest/start":
+                self._json(200, {"started": start_backtest()})
+            elif path == "/api/backtest/reset":
+                cfg = load_config()
+                cfg.pop("calib", None)
                 save_config(cfg)
                 self._json(200, {"ok": True})
             elif path == "/api/update/check":
