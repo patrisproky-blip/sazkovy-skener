@@ -1,6 +1,6 @@
 {
-  "version": "1.9.0",
+  "version": "1.9.1",
   "url": "https://raw.githubusercontent.com/patrisproky-blip/sazkovy-skener/main/app_core.py",
-  "sha256": "096a17664e3d24ee74bc52f446ad3ebed10c5899c4d5a22828d996c1314419dc",
-  "notes": "Černobílý vzhled"
+  "sha256": "8947f7da031a9e37b71861d47886f726185b9d6961677d054928684812ef95e4",
+  "notes": "Vždy černé pozadí (světlý režim jen ručně)"
 }

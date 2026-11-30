@@ -35,7 +35,7 @@ from datetime import datetime, date, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 BASE = "https://www.football-data.co.uk"
-APP_VERSION = "1.9.0"
+APP_VERSION = "1.9.1"
 DATA_DIR = os.environ.get("SAZKOVY_DATA") or os.path.dirname(os.path.abspath(__file__))
 CACHE_DIR = os.path.join(DATA_DIR, "cache")
 CONFIG_PATH = os.path.join(DATA_DIR, "config.json")
@@ -1456,15 +1456,6 @@ HTML = r"""<!doctype html>
     --display:Bahnschrift,"Segoe UI Variable Display","Segoe UI",system-ui,sans-serif;
     --body:"Segoe UI Variable Text","Segoe UI",system-ui,-apple-system,Roboto,sans-serif;
   }
-  @media (prefers-color-scheme: light){
-    :root:not([data-theme="dark"]){
-      color-scheme:light;
-      --bg:#fff; --surface:#fff; --raise:#f1f1f1; --line:#d6d6d6; --line2:#8c8c8c;
-      --txt:#000; --mut:#4d4d4d; --faint:#858585; --ink:#fff;
-      --yellow:#000; --yellow-ink:#fff; --red:#000; --ok:#000;
-      --home:#000; --draw:#a8a8a8; --away:#000;
-    }
-  }
   :root[data-theme="light"]{
     color-scheme:light;
     --bg:#fff; --surface:#fff; --raise:#f1f1f1; --line:#d6d6d6; --line2:#8c8c8c;
@@ -1862,7 +1853,7 @@ async function api(path, body){
 
 /* ---- vzhled, nastavení, aktualizace */
 function toggleTheme(){
-  const cur = document.documentElement.getAttribute('data-theme') || (matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark');
+  const cur = document.documentElement.getAttribute('data-theme') || 'dark';
   const next = cur === 'dark' ? 'light' : 'dark';
   document.documentElement.setAttribute('data-theme', next);
   try{ localStorage.setItem('theme', next); }catch(e){}
