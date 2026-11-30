@@ -1,6 +1,6 @@
 {
-  "version": "1.9.1",
+  "version": "2.0.0",
   "url": "https://raw.githubusercontent.com/patrisproky-blip/sazkovy-skener/main/app_core.py",
-  "sha256": "8947f7da031a9e37b71861d47886f726185b9d6961677d054928684812ef95e4",
-  "notes": "Vždy černé pozadí (světlý režim jen ručně)"
+  "sha256": "c3df2f2b32229c3e0f96f32c8d578ad7c9ffedfcc5d3d784cc757c9f0e501610",
+  "notes": "Nové rozložení: seznam vlevo, detail vpravo, styly sázení"
 }

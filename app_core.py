@@ -35,7 +35,7 @@ from datetime import datetime, date, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 BASE = "https://www.football-data.co.uk"
-APP_VERSION = "1.9.1"
+APP_VERSION = "2.0.0"
 DATA_DIR = os.environ.get("SAZKOVY_DATA") or os.path.dirname(os.path.abspath(__file__))
 CACHE_DIR = os.path.join(DATA_DIR, "cache")
 CONFIG_PATH = os.path.join(DATA_DIR, "config.json")
@@ -1452,7 +1452,7 @@ HTML = r"""<!doctype html>
     --bg:#000; --surface:#0a0a0a; --raise:#161616; --line:#2c2c2c; --line2:#6a6a6a;
     --txt:#fff; --mut:#bdbdbd; --faint:#8a8a8a; --ink:#000;
     --yellow:#fff; --yellow-ink:#000; --red:#fff; --ok:#fff;
-    --home:#fff; --draw:#777; --away:#fff; --stripe:transparent;
+    --home:#fff; --draw:#777; --away:#fff; --stripe:transparent; --fgc:#fff; --bgc:#000;
     --display:Bahnschrift,"Segoe UI Variable Display","Segoe UI",system-ui,sans-serif;
     --body:"Segoe UI Variable Text","Segoe UI",system-ui,-apple-system,Roboto,sans-serif;
   }
@@ -1461,7 +1461,7 @@ HTML = r"""<!doctype html>
     --bg:#fff; --surface:#fff; --raise:#f1f1f1; --line:#d6d6d6; --line2:#8c8c8c;
     --txt:#000; --mut:#4d4d4d; --faint:#858585; --ink:#fff;
     --yellow:#000; --yellow-ink:#fff; --red:#000; --ok:#000;
-    --home:#000; --draw:#a8a8a8; --away:#000;
+    --home:#000; --draw:#a8a8a8; --away:#000; --fgc:#000; --bgc:#fff;
   }
   *{box-sizing:border-box}
   [hidden]{display:none !important}
@@ -1470,7 +1470,7 @@ HTML = r"""<!doctype html>
   button{cursor:pointer}
   svg{flex:none}
   :focus-visible{outline:2px solid var(--yellow);outline-offset:2px;border-radius:6px}
-  .wrap{max-width:980px;margin:0 auto;padding:0 16px}
+  .wrap{max-width:1240px;margin:0 auto;padding:0 20px}
 
   /* ---- horní lišta s travnatými pruhy */
   .top{background:repeating-linear-gradient(90deg,var(--stripe) 0 64px,transparent 64px 128px),var(--surface);border-bottom:1px solid var(--line)}
@@ -1743,6 +1743,74 @@ HTML = r"""<!doctype html>
   .bt{border-top:2px solid var(--txt)}
   details.more > summary{font-weight:700}
   @media (max-width:680px){.h2{font-size:26px}.fig.od b{font-size:24px}}
+
+  /* ---- rozložení: seznam vlevo, detail vpravo */
+  .strip{display:flex;flex-wrap:wrap;gap:12px 28px;align-items:center;padding:16px 0 4px}
+  .presets{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;flex:1 1 520px;max-width:720px}
+  .preset{display:block;text-align:left;border:2px solid var(--line2);background:var(--bg);border-radius:10px;padding:10px 14px}
+  .preset b{display:block;font:700 18px/1.2 var(--display)}
+  .preset span{color:var(--mut);font-size:13px}
+  .preset:hover{border-color:var(--txt)}
+  .preset[aria-pressed=true]{background:var(--txt);border-color:var(--txt);color:var(--bg)}
+  .preset[aria-pressed=true] span{color:var(--bg);opacity:.75}
+  .adv summary{cursor:pointer;color:var(--mut);font-size:14px;padding:4px 0}
+  .advin{display:flex;flex-wrap:wrap;gap:8px 24px;padding:8px 0}
+  .split{display:grid;grid-template-columns:minmax(300px,400px) minmax(0,1fr);gap:28px;align-items:start;padding:14px 0 40px}
+  .side{position:sticky;top:12px;max-height:calc(100vh - 24px);overflow-y:auto;padding-right:4px;scrollbar-width:thin}
+  .side .views{width:100%;margin-bottom:8px}
+  .side .views button{flex:1;justify-content:center}
+  .side .tabs{margin:0 0 8px;border-bottom:2px solid var(--txt)}
+  .itl{display:flex;flex-direction:column;gap:6px}
+  .sh{font:700 15px var(--display);margin:16px 0 6px;padding-bottom:4px;border-bottom:2px solid var(--txt);display:flex;justify-content:space-between}
+  .sh:first-child{margin-top:4px}
+  .sh small{font:500 12px var(--body);color:var(--mut)}
+  .it{--a:0;display:grid;grid-template-columns:22px minmax(0,1fr) auto;align-items:center;gap:10px;width:100%;text-align:left;
+    border:1.5px solid var(--line2);background:var(--bg);color:var(--txt);border-radius:8px;padding:9px 10px}
+  .it:hover{border-color:var(--txt)}
+  .it.sel{--txt:var(--bgc);--bg:var(--fgc);--mut:var(--bgc);--faint:var(--bgc);--line2:var(--bgc);background:var(--fgc);color:var(--bgc);border-color:var(--fgc)}
+  .it.sel{--txt:var(--bgc);--bg:var(--fgc)}
+  .itx b{display:block;line-height:1.25;overflow-wrap:anywhere}
+  .itx span{display:block;font-size:12.5px;color:var(--mut);line-height:1.3;overflow-wrap:anywhere}
+  .it.m{grid-template-columns:48px minmax(0,1fr) 84px 14px}
+  .it .time{font-size:18px}
+  .it .fig.od{padding:4px 8px;min-width:60px}
+  .it .fig.od b{font-size:20px}
+  .it .fig.pr b{font-size:18px}
+  .it .bar3{height:8px}
+  .it .nums{display:none}
+  .it .flag{display:flex;justify-content:center}
+  .lgh{font:600 13px var(--display);color:var(--mut);margin:14px 0 6px}
+  .lgh:first-child{margin-top:2px}
+  .pane{border:2px solid var(--txt);border-radius:12px;padding:22px 24px;min-height:320px;background:var(--bg)}
+  .pane .det{padding:0;border:0}
+  .back{display:none;margin-bottom:12px}
+  .plg{color:var(--mut);font-size:14px}
+  .pt{font:700 34px/1.12 var(--display);margin:4px 0 14px;overflow-wrap:anywhere}
+  .pt i{font-style:normal;color:var(--faint);font-weight:400;padding:0 6px}
+  .pbar{max-width:560px}
+  .pbar .bar3{height:16px;gap:4px}
+  .pbar .nums{font-size:20px}
+  .pbar .lgd{display:flex;justify-content:space-between;color:var(--mut);font-size:12.5px;margin-top:2px}
+  .pick{margin:18px 0 4px;background:var(--txt);color:var(--bg);border-radius:10px;padding:16px 18px;display:flex;flex-wrap:wrap;gap:12px 24px;align-items:center;justify-content:space-between}
+  .pick .pl{font:700 24px/1.2 var(--display);flex:1 1 220px}
+  .pick .pl small{display:block;font:500 13px var(--body);opacity:.75;margin-top:2px}
+  .pick .pf{display:flex;gap:22px}
+  .pick .pf div{text-align:center}
+  .pick .pf b{display:block;font:700 30px/1.1 var(--display)}
+  .pick .pf small{font-size:12px;opacity:.75}
+  .pempty{padding:26px 4px;max-width:520px}
+  .pempty p{color:var(--mut)}
+  .side .empty{padding:8px 2px}
+  @media (max-width:900px){
+    .split{grid-template-columns:1fr}
+    .side{position:static;max-height:none;overflow:visible}
+    .pane{display:none;padding:16px}
+    .split.det .pane{display:block}
+    .split.det .side{display:none}
+    .back{display:inline-flex}
+    .pt{font-size:26px}
+    .presets{grid-template-columns:1fr}
+  }
 </style>
 </head>
 <body>
@@ -1791,23 +1859,28 @@ HTML = r"""<!doctype html>
     <button class="btn fill" onclick="saveSettings()">Uložit nastavení</button> <span id="setMsg" class="dim"></span>
   </section>
 
-  <div class="bar">
-    <div class="barrow">
+  <div class="strip">
+    <div class="presets" id="presets" role="group" aria-label="Styl sázení"></div>
+    <details class="adv">
+      <summary>Upřesnit</summary>
+      <div class="advin">
+        <div class="fg"><span class="fl" title="Výhoda (EV) je očekávaný zisk na 1 Kč sázky, pokud má model pravdu">Výhoda aspoň</span><div class="chips" id="fEv" role="group" aria-label="Minimální výhoda"></div></div>
+        <div class="fg"><span class="fl" title="Spojí 2 až 4 tipy z různých zápasů tak, aby celkový kurz dosáhl zvolené hodnoty">Tiket na kurz</span><div class="chips" id="fTgt" role="group" aria-label="Cílový kurz tiketu"></div></div>
+      </div>
+    </details>
+  </div>
+  <div id="status"></div>
+  <div class="split" id="split">
+    <aside class="side" id="side">
       <div class="views" role="group" aria-label="Zobrazení">
         <button id="vTips" onclick="setView('tips')">Tipy <span class="n" id="nTips"></span></button>
         <button id="vMatches" onclick="setView('matches')">Všechny zápasy <span class="n" id="nMatches"></span></button>
       </div>
-      <div class="filters">
-        <div class="fg"><span class="fl">Kurz nejvýš</span><div class="chips" id="fMax" role="group" aria-label="Nejvyšší kurz"></div></div>
-        <div class="fg"><span class="fl" title="Spojí 2 až 4 tipy z různých zápasů tak, aby celkový kurz dosáhl zvolené hodnoty">Tiket na kurz</span><div class="chips" id="fTgt" role="group" aria-label="Cílový kurz tiketu"></div></div>
-        <div class="fg"><span class="fl" title="Výhoda (EV) je očekávaný zisk na 1 Kč sázky, pokud má model pravdu">Výhoda aspoň</span><div class="chips" id="fEv" role="group" aria-label="Minimální výhoda"></div></div>
-      </div>
-    </div>
-    <div id="tabs" class="tabs"></div>
+      <div id="tabs" class="tabs"></div>
+      <div id="list" aria-live="polite"></div>
+    </aside>
+    <section class="pane" id="pane" aria-live="polite"></section>
   </div>
-
-  <div id="status"></div>
-  <main id="list" aria-live="polite"></main>
 
   <footer>
     <details>
@@ -1834,10 +1907,11 @@ const TOKEN = '__TOKEN__';
 const ICON_WARN = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>';
 const CHEV = '<svg class="chev" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>';
 let DATA = null, CFG = {};
-const S = {view: 'tips', tab: 'all', maxo: 1.5, minev: 0.03, tgt: 2, bank: 0, open: new Set()};
+const S = {view: 'tips', tab: 'all', maxo: 1.5, minev: 0.03, tgt: 2, bank: 0, sel: null, showDet: false};
+const normMax = v => v === 0 ? 0 : (v <= 1.5 ? 1.5 : (v <= 2.2 ? 2.2 : 0));
 try{
   const p = JSON.parse(localStorage.getItem('prefs') || '{}');
-  if(typeof p.maxo === 'number') S.maxo = p.maxo;
+  if(typeof p.maxo === 'number') S.maxo = normMax(p.maxo);
   if(typeof p.minev === 'number') S.minev = p.minev;
   if(typeof p.tgt === 'number') S.tgt = p.tgt;
   if(typeof p.bank === 'number') S.bank = p.bank;
@@ -1950,8 +2024,8 @@ async function load(){
   markDay();
   const d = $('#date').value;
   if(!d) return;
-  S.open.clear();
-  $('#tabs').innerHTML = ''; $('#status').innerHTML = ''; $('#diag').innerHTML = ''; $('#list').innerHTML = skeleton();
+  S.sel = null; S.showDet = false;
+  $('#tabs').innerHTML = ''; $('#status').innerHTML = ''; $('#diag').innerHTML = ''; $('#list').innerHTML = skeleton(); $('#pane').innerHTML = '';
   DATA = await api('/api/tips?date=' + encodeURIComponent(d));
   render();
 }
@@ -2115,7 +2189,7 @@ function detailHtml(m){
 }
 
 /* ---- řádky */
-function probBar(m){
+function probBar(m, small){
   const g = k => m.markets.find(x => x.key === k);
   const h = g('home'), d = g('draw'), a = g('away');
   if(!h || !d || !a) return '';
@@ -2123,27 +2197,26 @@ function probBar(m){
   return '<div class="bar3"><i class="h" style="' + w(h.model) + '"></i><i class="d" style="' + w(d.model) + '"></i><i class="a" style="' + w(a.model) + '"></i></div>' +
     '<div class="nums"><span class="nh">' + pct(h.model) + '</span><span class="nd">' + pct(d.model) + '</span><span class="na">' + pct(a.model) + '</span></div>';
 }
-function isOpen(k){ return S.open.has(k); }
-
-function tipRow(x){
-  const {m, i, t} = x, k = 't' + i + t.key, open = isOpen(k);
-  return '<article class="row' + (open ? ' open' : '') + '" data-k="' + esc(k) + '" data-i="' + i + '">' +
-    '<button class="head t" aria-expanded="' + open + '"><span class="ycard' + (t.suspicious ? ' s' : '') + '"></span>' +
-    '<span class="what"><b>' + esc(t.label) + '</b><span>' + esc(m.home) + ' – ' + esc(m.away) + '</span><span>' + esc(m.time) + '</span><span>' + esc(m.league) + '</span></span>' +
-    '<span class="fig od"><b>' + fx(t.odds, 2) + '</b><small>kurz</small></span>' +
-    '<span class="fig ev"><b>+' + fx(t.ev * 100) + ' %</b><small>výhoda</small></span>' +
-    '<span class="fig st"><b>' + (t.stake ? fx(t.stake) + ' %' : '–') + '</b><small>' + stakeSub(t.stake) + '</small></span>' + CHEV +
-    (t.suspicious ? '<span class="warnline">Podezřele vysoká výhoda, ověř sestavy a zranění.</span>' : '') + '</button>' +
-    '<div class="body"' + (open ? '' : ' hidden') + '>' + (open ? detailHtml(m) : '') + '</div></article>';
+/* ---- položky seznamu */
+function isSel(k){ return S.sel && S.sel.k === k ? ' sel' : ''; }
+function tipItem(x){
+  const {m, i, t} = x, k = 't' + i + t.key;
+  return {k, i, key: t.key, kind: 't', html: '<button class="it' + isSel(k) + '" data-k="' + esc(k) + '"><span class="ycard' + (t.suspicious ? ' s' : '') + '"></span>' +
+    '<span class="itx"><b>' + esc(t.label) + '</b><span>' + esc(m.home) + ' – ' + esc(m.away) + '</span><span>' + esc(m.time) + (t.suspicious ? ', podezřelá výhoda' : '') + '</span></span>' +
+    '<span class="fig od"><b>' + fx(t.odds, 2) + '</b><small>kurz</small></span></button>'};
 }
-function matchRow(m, i, showLg){
-  const k = 'm' + i, open = isOpen(k), n = tipsOf(m).length;
-  return '<article class="row' + (open ? ' open' : '') + '" data-k="' + k + '" data-i="' + i + '">' +
-    '<button class="head m" aria-expanded="' + open + '"><span><span class="time">' + esc(m.time) + '</span></span>' +
-    '<span class="teams"><b>' + esc(m.home) + '</b><span>' + esc(m.away) + '</span>' + (showLg ? '<span class="lg">' + esc(m.league) + '</span>' : '') + '</span>' +
-    '<span class="prob">' + probBar(m) + '</span>' +
-    '<span class="flag">' + (n ? '<span class="ycard" title="' + n + ' ' + pl(n, 'tip', 'tipy', 'tipů') + '"></span>' : '') + '</span>' + CHEV + '</button>' +
-    '<div class="body"' + (open ? '' : ' hidden') + '>' + (open ? detailHtml(m) : '') + '</div></article>';
+function candItem(x){
+  const k = 'c' + x.i + x.c.key;
+  return {k, i: x.i, key: x.c.key, kind: 'c', html: '<button class="it' + isSel(k) + '" data-k="' + esc(k) + '"><span></span>' +
+    '<span class="itx"><b>' + esc(x.c.label) + '</b><span>' + esc(x.m.home) + ' – ' + esc(x.m.away) + '</span><span>' + esc(x.m.time) + '</span></span>' +
+    '<span class="fig pr"><b>' + pct(x.c.model) + '</b><small>šance</small></span></button>'};
+}
+function matchItem(m, i){
+  const k = 'm' + i, n = tipsOf(m).length;
+  return {k, i, kind: 'm', html: '<button class="it m' + isSel(k) + '" data-k="' + k + '"><span class="time">' + esc(m.time) + '</span>' +
+    '<span class="itx"><b>' + esc(m.home) + '</b><span>' + esc(m.away) + '</span></span>' +
+    '<span class="prob">' + probBar(m, true) + '</span>' +
+    '<span class="flag">' + (n ? '<span class="ycard" title="' + n + ' ' + pl(n, 'tip', 'tipy', 'tipů') + '"></span>' : '') + '</span></button>'};
 }
 
 /* ---- ovládací prvky */
@@ -2152,13 +2225,16 @@ function chips(el, opts, cur, onpick){
   $(el).onclick = e => { const b = e.target.closest('button'); if(!b) return; onpick(parseFloat(b.dataset.v)); };
 }
 function drawControls(){
-  chips('#fMax', [[1.3, '1,30'], [1.5, '1,50'], [1.8, '1,80'], [0, 'bez limitu']], S.maxo, v => { S.maxo = v; savePrefs(); render(); });
-  chips('#fEv', [[0, 'jakákoli'], [0.03, '3 %'], [0.05, '5 %'], [0.08, '8 %']], S.minev, v => { S.minev = v; savePrefs(); render(); });
-  chips('#fTgt', [[0, 'ne'], [2, '2,00'], [3, '3,00'], [5, '5,00']], S.tgt, v => { S.tgt = v; savePrefs(); render(); });
+  const pr = $('#presets');
+  pr.innerHTML = PRESETS.map(p => '<button class="preset" aria-pressed="' + (p[0] === S.maxo) + '" data-v="' + p[0] + '"><b>' + p[1] + '</b><span>' + p[2] + '</span></button>').join('');
+  pr.onclick = e => { const b = e.target.closest('button'); if(!b) return; S.maxo = parseFloat(b.dataset.v); S.sel = null; savePrefs(); render(); };
+  chips('#fEv', [[0, 'jakákoli'], [0.03, '3 %'], [0.05, '5 %'], [0.08, '8 %']], S.minev, v => { S.minev = v; S.sel = null; savePrefs(); render(); });
+  chips('#fTgt', [[0, 'ne'], [2, '2,00'], [3, '3,00'], [5, '5,00']], S.tgt, v => { S.tgt = v; S.sel = null; savePrefs(); render(); });
   $('#vTips').classList.toggle('on', S.view === 'tips');
   $('#vMatches').classList.toggle('on', S.view === 'matches');
 }
-function setView(v){ S.view = v; render(); }
+const PRESETS = [[1.5, 'Bezpečné', 'kurz do 1,50'], [2.2, 'Vyváženě', 'kurz do 2,20'], [0, 'Bez limitu', 'všechny kurzy']];
+function setView(v){ S.view = v; S.sel = null; S.showDet = false; render(); }
 
 function renderTabs(all){
   const comps = DATA.competitions || [];
@@ -2201,10 +2277,49 @@ function copyDiag(){ try{ navigator.clipboard.writeText($('#diagTxt').textConten
 function emptyHtml(title, text, extra){
   return '<div class="empty"><div class="h2">' + title + '</div><p>' + text + '</p>' + (extra || '') + '</div>';
 }
+/* ---- pravý panel */
+function paneHead(m){
+  return '<button class="btn back" data-back>‹ Zpět na seznam</button><div class="plg">' + esc(m.league) + ', ' + esc(m.time) + '</div>' +
+    '<h2 class="pt">' + esc(m.home) + '<i>–</i>' + esc(m.away) + '</h2>' +
+    (probBar(m) ? '<div class="pbar prob">' + probBar(m) + '<div class="lgd"><span>domácí vyhrají</span><span>remíza</span><span>vyhrají hosté</span></div></div>' : '');
+}
+function pickBlock(m){
+  const sel = S.sel; if(!sel || !sel.key) return '';
+  const x = m.markets.find(y => y.key === sel.key); if(!x) return '';
+  if(sel.kind === 't' && x.ev !== null){
+    return '<div class="pick"><div class="pl">' + esc(x.label) + '<small>' + (x.suspicious ? 'Podezřele vysoká výhoda, ověř sestavy a zranění.' : 'Doporučená sázka podle modelu') + '</small></div><div class="pf">' +
+      '<div><b>' + fx(x.odds, 2) + '</b><small>kurz</small></div><div><b>+' + fx(x.ev * 100) + ' %</b><small>výhoda</small></div>' +
+      '<div><b>' + (x.stake ? fx(x.stake) + ' %' : '–') + '</b><small>' + stakeSub(x.stake) + '</small></div></div></div>';
+  }
+  if(sel.kind === 'c'){
+    return '<div class="pick"><div class="pl">' + esc(x.label) + '<small>Kurz od sázkovky ještě nemáme, zjisti ho a porovnej.</small></div><div class="pf">' +
+      '<div><b>' + pct(x.model) + '</b><small>šance</small></div><div><b>' + fx(x.fair, 2) + '</b><small>férový kurz</small></div>' +
+      '<div><b>' + fx(x.fair * 1.05, 2) + '</b><small>vyplatí se od</small></div></div></div>';
+  }
+  return '';
+}
+function paneHtml(tips){
+  const sel = S.sel;
+  if(!sel) return '<div class="pempty"><div class="h2">Vyber sázku nebo zápas vlevo</div><p>Tady se ukážou podrobnosti.</p></div>';
+  if(sel.k === 'tk'){
+    const tk = buildTickets(tips);
+    return '<button class="btn back" data-back>‹ Zpět na seznam</button><h2 class="pt">Tiket na kurz kolem ' + fx(S.tgt, 2) + '</h2>' +
+      (tk.length ? '<p class="lead">Spojené tipy z různých zápasů, seřazené podle šance, že projdou. Každá další sázka v tiketu šanci snižuje, vsázej méně než u jednotlivých tipů.</p><div class="list">' + tk.map(ticketHtml).join('') + '</div>'
+        : '<p class="lead">Z dnešních tipů se kurz ' + fx(S.tgt, 2) + ' s kladnou výhodou složit nedá.</p>');
+  }
+  const m = DATA.matches[sel.i];
+  return paneHead(m) + pickBlock(m) + detailHtml(m);
+}
+
+/* ---- hlavní vykreslení */
+function emptyHtml(title, text, extra){
+  return '<div class="empty"><div class="h2">' + title + '</div><p>' + text + '</p>' + (extra || '') + '</div>';
+}
 function render(){
   if(!DATA) return;
   drawControls();
-  if(DATA.error){ $('#list').innerHTML = ''; $('#status').innerHTML = '<div class="notice warn">' + ICON_WARN + '<div>' + esc(DATA.error) + '</div></div>'; return; }
+  const split = $('#split');
+  if(DATA.error){ $('#list').innerHTML = ''; $('#pane').innerHTML = ''; $('#status').innerHTML = '<div class="notice warn">' + ICON_WARN + '<div>' + esc(DATA.error) + '</div></div>'; return; }
   $('#status').innerHTML = (DATA.notes || []).map(n => '<div class="notice warn">' + ICON_WARN + '<div>' + esc(n) + '</div></div>').join('');
   drawDiag();
   const all = DATA.matches, word = dayWord(DATA.date);
@@ -2212,72 +2327,89 @@ function render(){
   $('#nTips').textContent = tips.length || ''; $('#nMatches').textContent = all.length || '';
 
   if(!all.length){
-    $('#tabs').innerHTML = '';
+    $('#tabs').innerHTML = ''; $('#list').innerHTML = ''; split.classList.remove('det');
     let extra = '';
     if(DATA.available_dates && DATA.available_dates.length){
       extra = '<p>Zdroj má zápasy na tyto dny:</p><div class="acts">' + DATA.available_dates.map(d => '<button class="btn" data-date="' + esc(d) + '">' + esc(dayWord(d) === 'dnes' || dayWord(d) === 'zítra' ? dayWord(d) + ' (' + d + ')' : d) + '</button>').join('') + '</div>';
     }
-    $('#list').innerHTML = emptyHtml('Na ' + word + ' nemáme žádné zápasy', esc(DATA.message || '') +
+    $('#pane').style.display = 'block'; $('#side').style.display = 'none';
+    $('#pane').innerHTML = emptyHtml('Na ' + word + ' nemáme žádné zápasy', esc(DATA.message || '') +
       ' Aplikace zobrazuje anglické, německé, španělské, italské, francouzské, nizozemské, portugalské, belgické, turecké, skotské a řecké ligy a evropské poháry. Česká fotbalová liga zatím chybí.', extra);
     return;
   }
+  $('#pane').style.display = ''; $('#side').style.display = '';
   renderTabs(all);
 
+  let items = [], h = '';
   if(S.view === 'tips'){
     const cands = allCands();
-    let h = '<div class="h2">Tipy na ' + esc(word) + '</div><p class="lead">' +
-      (tips.length ? 'Z ' + all.length + ' ' + pl(all.length, 'zápasu', 'zápasů', 'zápasů') + ' splňuje zvolené filtry ' + tips.length + ' ' + pl(tips.length, 'sázka', 'sázky', 'sázek') + '. Nejlepší jsou nahoře.'
-        : 'Zvolené filtry teď nesplňuje žádná sázka.') + '</p>';
-    if(tips.length){
-      h += '<div class="list">' + tips.map(tipRow).join('') + '</div>';
-    } else {
-      h += '<div class="acts" style="margin-bottom:6px">' +
-        (S.maxo && S.maxo < 1.8 ? '<button class="btn" data-set="maxo" data-v="1.8">Povolit kurz do 1,80</button>' : '') +
-        (S.maxo ? '<button class="btn" data-set="maxo" data-v="0">Zrušit limit kurzu</button>' : '') +
-        (S.minev > 0 ? '<button class="btn" data-set="minev" data-v="0">Nechtít žádnou výhodu</button>' : '') +
-        '<button class="btn" data-go="matches">Projít všechny zápasy</button></div>';
-    }
     const tk = tips.length >= 2 ? buildTickets(tips) : [];
+    const ti = tips.map(tipItem);
+    h += '<div class="sh">Tipy <small>' + tips.length + ' z ' + all.length + ' ' + pl(all.length, 'zápasu', 'zápasů', 'zápasů') + ' ' + esc(word) + '</small></div>';
+    if(ti.length) h += '<div class="itl">' + ti.map(x => x.html).join('') + '</div>';
+    else h += '<div class="empty"><p>Zvolené nastavení teď nesplňuje žádná sázka.</p><div class="acts">' +
+      (S.maxo && S.maxo < 2.2 ? '<button class="btn" data-set="maxo" data-v="2.2">Povolit kurz do 2,20</button>' : '') +
+      (S.maxo ? '<button class="btn" data-set="maxo" data-v="0">Zrušit limit kurzu</button>' : '') +
+      (S.minev > 0 ? '<button class="btn" data-set="minev" data-v="0">Nechtít žádnou výhodu</button>' : '') +
+      '<button class="btn" data-go="matches">Projít všechny zápasy</button></div></div>';
+    items = items.concat(ti);
     if(S.tgt && tips.length >= 2){
-      h += '<div class="sect"><div class="h2">Tiket na kurz kolem ' + fx(S.tgt, 2) + '</div>' + (tk.length ?
-        '<p class="lead">Spojené tipy z různých zápasů, seřazené podle šance, že projdou. Každá další sázka v tiketu šanci snižuje, vsázej méně než u jednotlivých tipů.</p><div class="list">' + tk.map(ticketHtml).join('') + '</div>' :
-        '<p class="lead">Z dnešních tipů se kurz ' + fx(S.tgt, 2) + ' s kladnou výhodou složit nedá.</p>') + '</div>';
+      const k = 'tk';
+      h += '<div class="sh">Tiket</div><div class="itl"><button class="it' + isSel(k) + '" data-k="tk"><span class="ycard"></span><span class="itx"><b>Tiket na kurz kolem ' + fx(S.tgt, 2) +
+        '</b><span>' + (tk.length ? tk.length + ' ' + pl(tk.length, 'návrh', 'návrhy', 'návrhů') : 'z dnešních tipů nejde složit') + '</span></span><span></span></button></div>';
+      items.push({k, kind: 'tk', i: -1});
     }
     if(cands.length){
-      h += '<div class="sect"><div class="h2">Jistější sázky bez kurzu od sázkovky</div><p class="lead">Model u nich vidí aspoň 70 % šanci. Kurz ještě nemáme, zjisti ho u své sázkovky.</p><div class="list">' +
-        cands.map(x => {
-          const k = 'c' + x.i + x.c.key, open = isOpen(k);
-          return '<article class="row' + (open ? ' open' : '') + '" data-k="' + esc(k) + '" data-i="' + x.i + '"><button class="head t" aria-expanded="' + open + '">' +
-            '<span></span><span class="what"><b>' + esc(x.c.label) + '</b><span>' + esc(x.m.home) + ' – ' + esc(x.m.away) + '</span><span>' + esc(x.m.time) + '</span></span>' +
-            '<span class="fig"><b>' + pct(x.c.model) + '</b><small>pravděpodobnost</small></span>' +
-            '<span class="fig ev"><b>' + fx(x.c.fair * 1.05, 2) + '</b><small>vyplatí se od</small></span><span class="fig st"></span>' + CHEV + '</button>' +
-            '<div class="body"' + (open ? '' : ' hidden') + '>' + (open ? detailHtml(x.m) : '') + '</div></article>';
-        }).join('') + '</div></div>';
+      const ci = cands.map(candItem);
+      h += '<div class="sh">Jistější sázky bez kurzu <small>šance aspoň 70 %</small></div><div class="itl">' + ci.map(x => x.html).join('') + '</div>';
+      items = items.concat(ci);
     }
-    $('#list').innerHTML = h;
-    return;
+  } else {
+    let ms = (S.tab === 'all' ? all.map((m, i) => [m, i]) : all.map((m, i) => [m, i]).filter(p => p[0].league === S.tab));
+    ms.sort((a, b) => a[0].league.localeCompare(b[0].league, 'cs') || a[0].time.localeCompare(b[0].time));
+    let lg = null;
+    h += '<p class="lead" style="margin:0 0 6px">Pruh: plný = domácí vyhrají, šrafovaný = remíza, obrys = vyhrají hosté.</p>';
+    ms.forEach(p => {
+      if(S.tab === 'all' && p[0].league !== lg){ if(lg !== null) h += '</div>'; lg = p[0].league; h += '<div class="lgh">' + esc(lg) + '</div><div class="itl">'; }
+      else if(S.tab !== 'all' && lg === null){ lg = p[0].league; h += '<div class="itl">'; }
+      const it = matchItem(p[0], p[1]); items.push(it); h += it.html;
+    });
+    if(lg !== null) h += '</div>';
   }
-
-  let ms = (S.tab === 'all' ? all.map((m, i) => [m, i]) : all.map((m, i) => [m, i]).filter(p => p[0].league === S.tab));
-  ms.sort((a, b) => a[0].time.localeCompare(b[0].time));
-  $('#list').innerHTML = '<div class="h2">Zápasy na ' + esc(word) + '</div><p class="lead">' + ms.length + ' ' + pl(ms.length, 'zápas', 'zápasy', 'zápasů') +
-    '. Pruh: plný = domácí vyhrají, šrafovaný = remíza, obrys = vyhrají hosté. Kliknutím na zápas rozbalíš statistiky týmů, motivaci a všechny trhy.</p><div class="list">' +
-    ms.map(p => matchRow(p[0], p[1], S.tab === 'all')).join('') + '</div>';
+  // výchozí výběr: první položka (na mobilu se detail neotevře sám)
+  if(!S.sel || !items.some(x => x.k === S.sel.k)){
+    const f = items[0];
+    S.sel = f ? {k: f.k, i: f.i, key: f.key, kind: f.kind} : null;
+  }
+  $('#list').innerHTML = h;
+  document.querySelectorAll('#list .it').forEach(b => b.classList.toggle('sel', !!S.sel && b.dataset.k === S.sel.k));
+  split.classList.toggle('det', S.showDet);
+  $('#pane').innerHTML = paneHtml(tips);
 }
 
 /* ---- události */
-$('#tabs').addEventListener('click', e => { const b = e.target.closest('button'); if(!b) return; S.tab = b.dataset.tab; render(); });
+$('#tabs').addEventListener('click', e => { const b = e.target.closest('button'); if(!b) return; S.tab = b.dataset.tab; S.sel = null; render(); });
+function pick(k){
+  const el = document.querySelector('#list .it[data-k="' + k + '"]'); if(!el) return;
+  let kind = k === 'tk' ? 'tk' : k[0], i = -1, key = null;
+  if(kind !== 'tk'){ i = parseInt(k.slice(1), 10); key = kind === 'm' ? null : k.slice(1 + String(i).length); }
+  S.sel = {k, i, key, kind}; S.showDet = true;
+  render();
+  const r = $('#pane').getBoundingClientRect(); if(r.top < 0 || innerWidth <= 900) window.scrollBy(0, r.top - 12);
+}
 $('#list').addEventListener('click', e => {
   const d = e.target.closest('button[data-date]');
   if(d){ $('#date').value = d.dataset.date; load(); return; }
   const s = e.target.closest('button[data-set]');
-  if(s){ S[s.dataset.set] = parseFloat(s.dataset.v); savePrefs(); render(); return; }
+  if(s){ S[s.dataset.set] = parseFloat(s.dataset.v); S.sel = null; savePrefs(); render(); return; }
   const g = e.target.closest('button[data-go]');
   if(g){ setView(g.dataset.go); return; }
-  const h = e.target.closest('.head'); if(!h) return;
-  const row = h.closest('.row'), k = row.dataset.k, body = row.querySelector('.body');
-  if(S.open.has(k)){ S.open.delete(k); row.classList.remove('open'); body.hidden = true; body.innerHTML = ''; h.setAttribute('aria-expanded', 'false'); }
-  else { S.open.add(k); row.classList.add('open'); body.innerHTML = detailHtml(DATA.matches[parseInt(row.dataset.i, 10)]); body.hidden = false; h.setAttribute('aria-expanded', 'true'); }
+  const it = e.target.closest('.it'); if(it) pick(it.dataset.k);
+});
+$('#pane').addEventListener('click', e => {
+  const d = e.target.closest('button[data-date]');
+  if(d){ $('#date').value = d.dataset.date; load(); return; }
+  if(e.target.closest('[data-back]')){ S.showDet = false; render(); window.scrollTo(0, 0); }
 });
 
 async function initApp(){
