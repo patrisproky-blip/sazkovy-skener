@@ -20,7 +20,7 @@ Primeira Liga, belgická, turecká, skotská a řecká liga, Liga mistrů, Evrop
   Pozor: zdarma API TheSportsDB vrací jen asi 15 zápasů na sezónu, takže rozpis extraligy je neúplný a dnešní zápasy tam často nejsou. Hokej proto zatím nespoléhej.
   Data jdou z TheSportsDB (zdarma, bez kurzů, takže je vidět jen férový kurz). API dává jen výřez zápasů, proto si aplikace historii ukládá a s každým spuštěním ji doplňuje; model naběhne, až je uloženo aspoň 30 zápasů. Motivace u hokeje chybí.
 - Filtr „Max. kurz“ (výchozí 1.50): ukáže jen tipy s kurzem do limitu. U trhů bez kurzu od sázkovky (Over 1.5, dvojitá šance…) přidá „jistější sázky“ s pravděpodobností od 70 %, férovým kurzem a kurzem, od kterého se vyplatí.
-- Nový vzhled: horní lišta s dnem, přepínač „Tipy“ / „Všechny zápasy“, filtry Kurz nejvýš a Výhoda aspoň jako tlačítka, tipy seřazené od nejlepšího (žlutá karta = tip, červená = podezřele vysoká výhoda), detail zápasu se rozbalí kliknutím. Světlý i tmavý režim.
+- Vzhled: čistě černobílý (světlý i tmavý režim), kurz tipu ve velkém obráceném bloku, tip = plná karta, podezřelý tip = přerušovaná karta. Pruh pravděpodobností: plný = domácí, šrafovaný = remíza, obrys = hosté. Přepínač „Tipy“ / „Všechny zápasy“, filtry jako tlačítka, detail zápasu se rozbalí kliknutím.
 
 ## Poprvé (sestavení .exe)
 
