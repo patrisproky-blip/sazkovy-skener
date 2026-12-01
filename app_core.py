@@ -35,11 +35,12 @@ from datetime import datetime, date, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 BASE = "https://www.football-data.co.uk"
-APP_VERSION = "2.1.0"
+APP_VERSION = "2.2.0"
 DATA_DIR = os.environ.get("SAZKOVY_DATA") or os.path.dirname(os.path.abspath(__file__))
 CACHE_DIR = os.path.join(DATA_DIR, "cache")
 CONFIG_PATH = os.path.join(DATA_DIR, "config.json")
 TICKETS_PATH = os.path.join(DATA_DIR, "tickets.json")
+WALLET_PATH = os.path.join(DATA_DIR, "wallet.json")
 UPDATE_DIR = os.path.join(DATA_DIR, "core")
 DEFAULT_UPDATE_URL = "https://raw.githubusercontent.com/patrisproky-blip/sazkovy-skener/main/version.json"
 MAX_CODE_BYTES = 2_000_000
@@ -1489,6 +1490,35 @@ def tickets_payload(settle=False):
         return [ticket_calc(t) for t in items]
 
 
+def clean_wallet(raw):
+    if not isinstance(raw, list) or len(raw) > 3000:
+        raise ValueError("Neplatná historie konta.")
+    out = []
+    for x in raw:
+        if not isinstance(x, dict) or x.get("type") not in ("deposit", "withdraw"):
+            raise ValueError("Neplatný pohyb na kontě.")
+        out.append({"id": _txt(x.get("id"), 40) or secrets.token_hex(6), "type": x["type"],
+                    "amount": round(_num(x.get("amount"), 0.01, 10_000_000, "Částka"), 2),
+                    "date": _txt(x.get("date"), 16), "note": _txt(x.get("note"), 60)})
+    return out
+
+
+def load_wallet():
+    try:
+        with open(WALLET_PATH, encoding="utf-8") as f:
+            return clean_wallet(json.load(f))
+    except (OSError, ValueError):
+        return []
+
+
+def save_wallet(items):
+    os.makedirs(DATA_DIR, exist_ok=True)
+    tmp = WALLET_PATH + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(items, f, ensure_ascii=False, indent=1)
+    os.replace(tmp, WALLET_PATH)
+
+
 # ------------------------------------------------- nastavení a aktualizace ----
 class UpdateError(Exception):
     pass
@@ -1929,6 +1959,7 @@ HTML = r"""<!doctype html>
     <div class="tools">
       <button class="btn sq" onclick="load(true)" aria-label="Znovu načíst zápasy" title="Znovu načíst zápasy"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><path d="M20.5 15a9 9 0 1 1-2.1-9.4L23 10"/></svg></button>
       <button class="btn" onclick="checkUpdate()" title="Zkontrolovat novou verzi aplikace"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>Aktualizace</button>
+      <button class="btn" onclick="openWallet()" title="Herní konto (tvoje virtuální peněženka pro tikety)">Konto <b id="walAmt">0 Kč</b></button>
       <button class="btn sq" onclick="toggleSettings()" aria-label="Nastavení" title="Nastavení"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="6" x2="20" y2="6"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="18" x2="20" y2="18"/><circle cx="9" cy="6" r="2" fill="var(--surface)"/><circle cx="15" cy="12" r="2" fill="var(--surface)"/><circle cx="8" cy="18" r="2" fill="var(--surface)"/></svg></button>
       <button class="btn sq" onclick="toggleTheme()" aria-label="Světlý nebo tmavý vzhled" title="Světlý nebo tmavý vzhled"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg></button>
     </div>
@@ -2492,7 +2523,7 @@ function render(){
 
 
 /* ---- můj tiket */
-let TK = [], TKBUSY = false, DELARM = null;
+let TK = [], WL = [], TKBUSY = false, DELARM = null;
 const newId = () => Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4);
 const num = v => parseFloat(String(v).replace(',', '.').replace(/\s/g, ''));
 const kc = x => (x === null || x === undefined || isNaN(x)) ? '–' : fx(x, Math.abs(x - Math.round(x)) < 0.005 ? 0 : 2) + ' Kč';
@@ -2512,9 +2543,58 @@ function tkCalc(t){
   return {odds, state, payout, profit: payout === null ? null : payout - t.stake};
 }
 const draftTk = () => TK.find(t => !t.placed);
+function balance(){
+  let b = 0;
+  WL.forEach(x => { b += x.type === 'deposit' ? x.amount : -x.amount; });
+  TK.filter(t => t.placed).forEach(t => { b -= t.stake; b += tkCalc(t).payout || 0; });
+  return Math.round(b * 100) / 100;
+}
 function drawTkCount(){
   const d = draftTk(), open = TK.filter(t => t.placed && tkCalc(t).state === 'open').length;
   $('#nTk').textContent = (d ? d.legs.length : 0) + open || '';
+  const b = balance(), w = $('#walAmt'); w.textContent = kc(b); w.style.color = b > 0 ? 'var(--yellow)' : '';
+}
+async function walSave(){
+  const r = await api('/api/wallet', {wallet: WL});
+  if(r.error){ toast(r.error); return false; }
+  return true;
+}
+function openWallet(){ S.view = 'tickets'; S.sel = {k: 'kwallet', kind: 'k', id: 'wallet'}; render(); tkRefresh(false); }
+async function walMove(type){
+  const inp = $('#walIn'), v = num(inp.value);
+  if(!(v >= 0.01 && v <= 1e7)){ toast('Zadej částku v Kč.'); return; }
+  if(type === 'withdraw' && v > balance() + 0.004){ toast('Na kontě je jen ' + kc(balance()) + '.'); return; }
+  WL.push({id: newId(), type, amount: Math.round(v * 100) / 100, date: new Date().toISOString().slice(0, 16), note: ''});
+  await walSave(); drawTkCount(); render(); toast(type === 'deposit' ? 'Vloženo ' + kc(v) : 'Vybráno ' + kc(v));
+}
+function walDel(id){
+  if(DELARM !== 'w' + id){ DELARM = 'w' + id; render(); return; }
+  WL = WL.filter(x => x.id !== id); DELARM = null; walSave(); drawTkCount(); render();
+}
+function walLedger(){
+  const e = WL.map(x => ({date: x.date, id: x.id, text: x.type === 'deposit' ? 'Vklad na konto' : 'Výběr z konta', amt: x.type === 'deposit' ? x.amount : -x.amount, tx: true}));
+  TK.filter(t => t.placed).forEach(t => {
+    const c = tkCalc(t), nm = t.legs.length + ' ' + pl(t.legs.length, 'sázka', 'sázky', 'sázek');
+    e.push({date: t.created, text: 'Vsazen tiket (' + nm + ')', amt: -t.stake});
+    const end = t.legs.map(l => l.date).filter(Boolean).sort().pop() || t.created;
+    if(c.state === 'won') e.push({date: end + 'T23:59', text: 'Výhra tiketu (' + nm + ')', amt: c.payout});
+    if(c.state === 'void') e.push({date: end + 'T23:59', text: 'Vrácený tiket (' + nm + ')', amt: t.stake});
+  });
+  return e.sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+}
+function walletHtml(){
+  const b = balance(), dep = WL.filter(x => x.type === 'deposit').reduce((a, x) => a + x.amount, 0), wd = WL.filter(x => x.type === 'withdraw').reduce((a, x) => a + x.amount, 0);
+  let h = '<div class="plg">Virtuální peněženka pro tvoje tikety</div><h2 class="pt">Herní konto</h2>' +
+    '<div class="figs"><div class="box big"><b class="' + (b > 0 ? 'pos' : '') + '">' + kc(b) + '</b><small>zůstatek</small></div>' +
+    '<div class="box"><b>' + kc(dep) + '</b><small>vloženo celkem</small></div><div class="box"><b>' + kc(wd) + '</b><small>vybráno celkem</small></div></div>' +
+    '<h3>Vklad a výběr</h3><div class="tkin"><input class="field" id="walIn" type="text" inputmode="decimal" placeholder="částka" aria-label="Částka v Kč"><b>Kč</b>' +
+    '<button class="btn fill" onclick="walMove(\'deposit\')">Vložit na konto</button><button class="btn" onclick="walMove(\'withdraw\')">Vybrat z konta</button></div>' +
+    '<p class="note">Je to jen evidence v aplikaci, žádné skutečné peníze se nepohybují. Vsazený tiket stáhne vklad z konta, výhra se připíše po vyhodnocení, vrácená sázka vrátí vklad.</p>' +
+    '<h3>Pohyby na kontě</h3>';
+  const led = walLedger();
+  h += led.length ? led.map(x => '<div class="cand"><span>' + esc(x.text) + '<br><small class="dim">' + esc(dateCz((x.date || '').slice(0, 16))) + '</small></span><span class="' + (x.amt >= 0 ? 'st-won' : 'st-lost') + '"><b>' + (x.amt >= 0 ? '+' : '−') + kc(Math.abs(x.amt)) + '</b>' +
+    (x.tx ? ' <button class="addb" data-wdel="' + esc(x.id) + '" title="Smazat pohyb">' + (DELARM === 'w' + x.id ? 'Opravdu?' : '×') + '</button>' : '') + '</span></div>').join('') : '<p class="lead">Zatím žádné pohyby. Vlož na konto částku, ze které budeš sázet.</p>';
+  return h;
 }
 async function tkSave(){
   const r = await api('/api/tickets', {tickets: TK});
@@ -2522,6 +2602,7 @@ async function tkSave(){
   return true;
 }
 async function tkRefresh(settle){
+  api('/api/wallet').then(w => { if(w.wallet){ WL = w.wallet; drawTkCount(); } });
   if(TKBUSY) return;
   TKBUSY = true;
   if(settle && S.view === 'tickets') $('#tkMsg') && ($('#tkMsg').textContent = 'Vyhodnocuji…');
@@ -2568,6 +2649,10 @@ function tkStats(){
   });
   return {staked, back, profit: back - staked, won, lost, wait, rate: won + lost ? won / (won + lost) : null};
 }
+function walItem(){
+  const k = 'kwallet', b = balance();
+  return '<button class="it' + isSel(k) + '" data-k="kwallet"><span class="ycard" style="background:var(--home)"></span><span class="itx"><b>Herní konto</b><span>vklady, výběry a pohyby</span></span><span class="fig"><b class="' + (b > 0 ? 'st-won' : '') + '">' + kc(b) + '</b><small>zůstatek</small></span></button>';
+}
 function tkItem(t){
   const c = tkCalc(t), k = 'k' + t.id;
   const first = t.legs[0] ? t.legs[0].home + ' – ' + t.legs[0].away + (t.legs.length > 1 ? ' a další' : '') : 'zatím prázdný';
@@ -2590,13 +2675,15 @@ function renderTickets(){
     '<div class="box"><b>' + (st.rate === null ? '–' : pct(st.rate)) + '</b><small>úspěšnost (' + st.won + ' z ' + (st.won + st.lost) + ')</small></div>' +
     (st.wait ? '<div class="box"><b>' + kc(st.wait) + '</b><small>čeká na výsledek</small></div>' : '') + '</div>';
   const items = [];
+  h += '<div class="itl" style="margin-top:12px">' + walItem() + '</div>';
   if(dr){ h += '<div class="sh">Rozpracovaný</div><div class="itl">' + tkItem(dr) + '</div>'; items.push('k' + dr.id); }
   if(placed.length){ h += '<div class="sh">Vsazené tikety</div><div class="itl">' + placed.map(tkItem).join('') + '</div>'; placed.forEach(t => items.push('k' + t.id)); }
   if(!dr && !placed.length) h += '<div class="empty"><p>Zatím tu nic není. U každé sázky v Tipech a v detailu zápasu je tlačítko „+ Do tiketu“.</p></div>';
-  if(!S.sel || !items.includes(S.sel.k)){ const f = items[0]; S.sel = f ? {k: f, kind: 'k', id: f.slice(1)} : null; }
+  if(!S.sel || !(items.includes(S.sel.k) || S.sel.k === 'kwallet')){ const f = items[0] || 'kwallet'; S.sel = f ? {k: f, kind: 'k', id: f.slice(1)} : null; }
   $('#list').innerHTML = h;
   document.querySelectorAll('#list .it').forEach(b => b.classList.toggle('sel', !!S.sel && b.dataset.k === S.sel.k));
   const t = S.sel && TK.find(x => x.id === S.sel.id);
+  if(S.sel && S.sel.k === 'kwallet'){ $('#pane').innerHTML = walletHtml(); return; }
   $('#pane').innerHTML = t ? (t.placed ? placedHtml(t) : draftHtml(t)) :
     '<div class="pempty"><div class="h2">Můj tiket</div><p>Vyber sázky v Tipech nebo v detailu zápasu (tlačítko „+ Do tiketu“), doplň si u nich kurz od své sázkovky a vklad. Po odehrání zápasů se tiket vyhodnotí sám, kde to jde.</p></div>';
   drawDraftSum();
@@ -2621,9 +2708,10 @@ function drawDraftSum(){
   const c = tkCalc(t), miss = t.legs.filter(l => !(l.odds > 1)).length;
   $('#sOdds').textContent = c.odds ? fx(c.odds, 2) : '–';
   $('#sWin').textContent = c.odds && t.stake > 0 ? kc(t.stake * c.odds) : '–';
-  const ok = t.legs.length > 0 && !miss && t.stake > 0;
+  const bal = balance(), over = t.stake > bal + 0.004;
+  const ok = t.legs.length > 0 && !miss && t.stake > 0 && !over;
   $('#sPlace').disabled = !ok; $('#sPlace').style.opacity = ok ? 1 : .5;
-  $('#sNote').textContent = miss ? 'Chybí kurz u ' + miss + ' ' + pl(miss, 'sázky', 'sázek', 'sázek') + '.' : (t.stake > 0 ? '' : 'Doplň celkový vklad.');
+  $('#sNote').textContent = miss ? 'Chybí kurz u ' + miss + ' ' + pl(miss, 'sázky', 'sázek', 'sázek') + '.' : (t.stake > 0 ? (over ? 'Na herním kontě máš jen ' + kc(bal) + '. Vlož peníze na konto (tlačítko Konto nahoře).' : 'Zůstatek konta po vsazení: ' + kc(bal - t.stake) + '.') : 'Doplň celkový vklad. Na kontě máš ' + kc(bal) + '.');
 }
 function legAutoHint(l){
   return l.status !== 'open' ? (l.auto ? 'vyhodnoceno automaticky z výsledku zápasu' : 'označeno ručně') :
@@ -2641,7 +2729,7 @@ function placedHtml(t){
     '<div class="lstat"><span class="note" style="margin:0 6px 0 0">' + legAutoHint(l) + '</span>' +
     (l.status === 'open' ? '<button class="addb w" data-ls="' + j + ':won">Vyšla</button><button class="addb l" data-ls="' + j + ':lost">Nevyšla</button><button class="addb" data-ls="' + j + ':void">Vrácena</button>'
       : '<button class="addb" data-ls="' + j + ':open">Vrátit na „čeká se“</button>') + '</div></div>').join('');
-  h += '<div class="acts" style="margin-top:14px"><button class="btn fill" data-act="settle">Vyhodnotit teď</button><button class="btn" data-act="del">' + (DELARM === t.id ? 'Opravdu smazat?' : 'Smazat tiket') + '</button></div>';
+  h += '<div class="acts" style="margin-top:14px"><button class="btn fill" data-act="settle">Vyhodnotit teď</button><button class="btn" data-act="del">' + (DELARM === t.id ? 'Opravdu smazat? Vklad se vrátí na konto' : 'Smazat tiket') + '</button></div>';
   h += '<p class="note">Fotbalové ligy se vyhodnocují samy, jakmile zdroj dat zveřejní výsledek (často až následující den). Poháry a hokej označ ručně.</p>';
   return h;
 }
@@ -2656,6 +2744,7 @@ async function tkAction(a){
   if(a === 'place'){
     const c = tkCalc(t);
     if(!c.odds || !(t.stake > 0)) return;
+    if(t.stake > balance() + 0.004){ toast('Na kontě je málo peněz.'); return; }
     t.placed = true; t.created = new Date().toISOString().slice(0, 16);
     await tkSave(); drawTkCount(); S.sel = {k: 'k' + t.id, kind: 'k', id: t.id}; render(); toast('Tiket uložen');
   }
@@ -2669,6 +2758,7 @@ $('#pane').addEventListener('input', e => {
 });
 $('#pane').addEventListener('change', e => { if(e.target.dataset.odds !== undefined || e.target.id === 'sStake'){ tkSave(); drawTkCount(); } });
 $('#pane').addEventListener('click', e => {
+  const wd = e.target.closest('button[data-wdel]'); if(wd){ walDel(wd.dataset.wdel); return; }
   const a = e.target.closest('button[data-add]'); if(a){ addFromBtn(a); return; }
   const aa = e.target.closest('button[data-addall]'); if(aa){ addAll(parseInt(aa.dataset.addall, 10)); return; }
   const r = e.target.closest('button[data-rm]');
@@ -2786,6 +2876,11 @@ class Handler(BaseHTTPRequestHandler):
             if not self._allowed(True):
                 return
             self._json(200, backtest_status())
+        elif url.path == "/api/wallet":
+            if not self._allowed(True):
+                return
+            with _TK_LOCK:
+                self._json(200, {"wallet": load_wallet()})
         elif url.path == "/api/tickets":
             if not self._allowed(True):
                 return
@@ -2817,7 +2912,7 @@ class Handler(BaseHTTPRequestHandler):
             n = int(self.headers.get("Content-Length", "0"))
         except ValueError:
             n = -1
-        if n < 0 or n > (600_000 if path == "/api/tickets" else 10_000):
+        if n < 0 or n > (600_000 if path in ("/api/tickets", "/api/wallet") else 10_000):
             self._json(400, {"error": "Neplatný požadavek."})
             return
         try:
@@ -2842,6 +2937,14 @@ class Handler(BaseHTTPRequestHandler):
                     cfg["odds_api_key"] = k
                 save_config(cfg)
                 self._json(200, {"ok": True})
+            elif path == "/api/wallet":
+                try:
+                    items = clean_wallet(body.get("wallet"))
+                except ValueError as e:
+                    raise UpdateError(str(e))
+                with _TK_LOCK:
+                    save_wallet(items)
+                self._json(200, {"wallet": items})
             elif path == "/api/tickets":
                 raw = body.get("tickets")
                 if not isinstance(raw, list) or len(raw) > 300:
