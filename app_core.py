@@ -35,7 +35,7 @@ from datetime import datetime, date, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 BASE = "https://www.football-data.co.uk"
-APP_VERSION = "2.2.0"
+APP_VERSION = "2.3.0"
 DATA_DIR = os.environ.get("SAZKOVY_DATA") or os.path.dirname(os.path.abspath(__file__))
 CACHE_DIR = os.path.join(DATA_DIR, "cache")
 CONFIG_PATH = os.path.join(DATA_DIR, "config.json")
@@ -86,9 +86,9 @@ MARKET_WEIGHT = 0.30      # podíl tržní pravděpodobnosti v konečném odhadu
 MIN_GAMES = 5             # minimum zápasů týmu, aby model dával smysl
 SUSPICIOUS_EV = 0.20      # EV nad 20 % je podezřelé (model nejspíš něco neví)
 MAX_GOALS = 10
-CARD_LINES = (3.5, 4.5, 5.5)       # hranice pro Over/Under žlutých karet
-CORNER_LINES = (8.5, 9.5, 10.5)    # hranice pro Over/Under rohů
-FOUL_LINES = (21.5, 23.5, 25.5)    # hranice pro Over/Under faulů
+CARD_LINES = (1.5, 2.5, 3.5, 4.5, 5.5, 6.5, 7.5)       # hranice pro Over/Under žlutých karet
+CORNER_LINES = (6.5, 7.5, 8.5, 9.5, 10.5, 11.5, 12.5, 13.5)    # hranice pro Over/Under rohů
+FOUL_LINES = (17.5, 19.5, 21.5, 23.5, 25.5, 27.5, 29.5)    # hranice pro Over/Under faulů
 
 # Hokej: česká extraliga z TheSportsDB (zdarma, bez kurzů)
 HOCKEY_NAME = "Hokej – Česká extraliga"
@@ -379,7 +379,7 @@ def motivation(table, team, div):
 
 def pred_from_xg(lh, la):
     m = score_matrix(lh, la)
-    p = dict.fromkeys(("home", "draw", "away", "over15", "over25", "over35", "btts_yes",
+    p = dict.fromkeys(("home", "draw", "away", "over15", "over25", "over35", "over45", "btts_yes",
                        "h_o05", "h_o15", "a_o05", "a_o15", "h_m15", "a_m15", "h_wtn", "a_wtn"), 0.0)
     for i, row in enumerate(m):
         for j, v in enumerate(row):
@@ -404,9 +404,11 @@ def pred_from_xg(lh, la):
                 p["over25"] += v
             if t >= 4:
                 p["over35"] += v
+            if t >= 5:
+                p["over45"] += v
             if i > 0 and j > 0:
                 p["btts_yes"] += v
-    for line in ("15", "25", "35"):
+    for line in ("15", "25", "35", "45"):
         p["under" + line] = 1 - p["over" + line]
     p["btts_no"] = 1 - p["btts_yes"]
     p["dc1x"] = p["home"] + p["draw"]
@@ -525,6 +527,8 @@ MARKETS = [  # (klíč, popis, skupina)
     ("under25", "Under 2.5 gólu", "Góly"),
     ("over35", "Over 3.5 gólu", "Góly"),
     ("under35", "Under 3.5 gólu", "Góly"),
+    ("over45", "Over 4.5 gólu", "Góly"),
+    ("under45", "Under 4.5 gólu", "Góly"),
     ("btts_yes", "Oba týmy skórují", "Góly"),
     ("btts_no", "Aspoň jeden neskóruje", "Góly"),
     ("dnb_home", "Domácí, remíza vrací sázku", "Sázka bez remízy"),
@@ -2168,7 +2172,9 @@ function tipsOf(m){
 }
 function candsOf(m){
   if(!S.maxo) return [];
-  return m.markets.filter(x => x.odds === null && x.fair && x.fair <= S.maxo && x.model >= 0.7).sort((a, b) => b.model - a.model).slice(0, 4);
+  const cnt = {};
+  return m.markets.filter(x => x.odds === null && x.fair && x.fair <= S.maxo && x.fair >= 1.12 && x.model >= 0.7).sort((a, b) => b.model - a.model)
+    .filter(x => (cnt[x.group] = (cnt[x.group] || 0) + 1) <= 2).slice(0, 6);
 }
 function stakeSub(st){
   if(!st) return 'vklad';

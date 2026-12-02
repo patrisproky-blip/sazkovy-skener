@@ -3,7 +3,7 @@ name: Build exe
 on:
   workflow_dispatch:
   push:
-    paths: ["launcher.py", "app_core.py", ".github/workflows/build.yml"]
+    paths: ["launcher.py", "app_core.py", "assets/icon.ico", ".github/workflows/build.yml"]
 
 jobs:
   build:
@@ -14,7 +14,7 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install pyinstaller pywebview
-      - run: pyinstaller --noconfirm --clean --onefile --windowed --name SazkovySkener launcher.py
+      - run: pyinstaller --noconfirm --clean --onefile --windowed --icon assets/icon.ico --name SazkovySkener launcher.py
       - uses: actions/upload-artifact@v4
         with:
           name: SazkovySkener

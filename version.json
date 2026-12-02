@@ -1,6 +1,6 @@
 {
-  "version": "2.2.0",
+  "version": "2.3.0",
   "url": "https://raw.githubusercontent.com/patrisproky-blip/sazkovy-skener/main/app_core.py",
-  "sha256": "572e98aec727b2246317c68f47fa63b1eeca52f95e212ec4e53296366ad28235",
-  "notes": "Herní konto: vklady, výběry, vsazení stáhne peníze, výhra se připíše"
+  "sha256": "4d125d7e597cf9f594f20fa22b690b8405a2705fedf0dcf4029e4a423d049bd3",
+  "notes": "Širší rozsah sázek (rohy 6.5–13.5, karty 1.5–7.5, fauly 17.5–29.5, góly 4.5) a ikonka aplikace"
 }

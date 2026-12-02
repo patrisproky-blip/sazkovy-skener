@@ -12,7 +12,7 @@ if errorlevel 1 (
 py -m pip install --upgrade pyinstaller pywebview
 if errorlevel 1 goto :err
 
-py -m PyInstaller --noconfirm --clean --onefile --windowed --name SazkovySkener launcher.py
+py -m PyInstaller --noconfirm --clean --onefile --windowed --icon assets/icon.ico --name SazkovySkener launcher.py
 if errorlevel 1 goto :err
 
 echo.
