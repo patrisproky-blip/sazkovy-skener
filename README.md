@@ -24,6 +24,12 @@ Primeira Liga, belgická, turecká, skotská a řecká liga, Liga mistrů, Evrop
 - Herní konto (tlačítko „Konto“ nahoře): virtuální peněženka jako u sázkové kanceláře. Vložíš si na ni částku, vsazený tiket z ní stáhne vklad (bez dost peněz tiket vsadit nejde), výhra se po vyhodnocení připíše, vrácená sázka vrátí vklad. Je tam historie všech pohybů a výběr peněz. Jen evidence v aplikaci, ukládá se do wallet.json.
 - Ikonka aplikace (žlutá karta na hřišti) je ve složce assets. Do SazkovySkener.exe se dostane při sestavení (build.bat nebo GitHub Actions), tedy ne přes aktualizaci tlačítkem. Aby se ikonka objevila, stáhni znovu nový exe.
 - Rozsah sázek: žluté karty 1.5 až 7.5, rohy 6.5 až 13.5, fauly 17.5 až 29.5, góly navíc Over/Under 4.5. Jistější sázky v nabídce mají férový kurz aspoň 1,12 a z každé skupiny jsou nejvýš dvě, aby se neukazovaly nesmyslně nízké kurzy.
+- Statistiky (v Moje tikety): zisk, výnos z vkladu, úspěšnost, graf vývoje konta, výsledky podle typu sázky a soutěže a porovnání, jestli model drží, co slibuje (kolik výher čekal a kolik vyšlo).
+- Ochrana banku: před vsazením tě aplikace upozorní, když vsadíš víc než zvolené procento konta nebo když dnes už máš moc tiketů. Limity nastavíš na stránce Herní konto.
+- Pohyb kurzů: u tipu je šipka, o kolik kurz stoupl nebo klesl od prvního načtení zápasu. Aplikace si první kurzy pamatuje (odds_hist.json).
+- Export a záloha: tikety, sázky a konto do CSV pro Excel a záloha do zipu, ze které jde obnovit (složka Dokumenty\SazkovySkener). Před obnovením se uloží současný stav.
+- Automatické obnovení tipů každých 20 minut u dnešního dne, nové tipy oznámí.
+- Vklad u tipů se počítá ze zůstatku herního konta, když není zadaný bank.
 - Vzhled: černé pozadí, vlevo seznam (Tipy / Všechny zápasy), vpravo detail vybrané sázky nebo zápasu. Nahoře tři styly: Bezpečné (kurz do 1,50), Vyváženě (do 2,20) a Bez limitu; v „Upřesnit“ minimální výhoda a tiket. Tip = žlutá karta, pruh pravděpodobností: tyrkysová = domácí, šedá = remíza, oranžová = hosté. Pouze pro počítač (bez mobilního zobrazení).
 
 ## Poprvé (sestavení .exe)

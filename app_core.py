@@ -27,6 +27,7 @@ import sys
 import threading
 import time
 import unicodedata
+import zipfile
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -35,12 +36,13 @@ from datetime import datetime, date, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 BASE = "https://www.football-data.co.uk"
-APP_VERSION = "2.3.0"
+APP_VERSION = "2.4.0"
 DATA_DIR = os.environ.get("SAZKOVY_DATA") or os.path.dirname(os.path.abspath(__file__))
 CACHE_DIR = os.path.join(DATA_DIR, "cache")
 CONFIG_PATH = os.path.join(DATA_DIR, "config.json")
 TICKETS_PATH = os.path.join(DATA_DIR, "tickets.json")
 WALLET_PATH = os.path.join(DATA_DIR, "wallet.json")
+ODDS_HIST_PATH = os.path.join(DATA_DIR, "odds_hist.json")
 UPDATE_DIR = os.path.join(DATA_DIR, "core")
 DEFAULT_UPDATE_URL = "https://raw.githubusercontent.com/patrisproky-blip/sazkovy-skener/main/version.json"
 MAX_CODE_BYTES = 2_000_000
@@ -1197,6 +1199,8 @@ def tips_for(target):
 
     for m in out:
         m["date"] = target.isoformat()
+    if target >= datetime.now().date():
+        record_odds(out, target.isoformat())
     out.sort(key=lambda m: m["time"])
     order = list(LEAGUES.values()) + list(CUPS.values()) + [HOCKEY_NAME]
     diag["hockey"] = list(HOCKEY_INFO)
@@ -1408,7 +1412,8 @@ def clean_ticket(t):
                          "date": _txt(l.get("date"), 10), "time": _txt(l.get("time"), 6),
                          "home": _txt(l.get("home"), 80), "away": _txt(l.get("away"), 80),
                          "key": _txt(l.get("key"), 40), "label": _txt(l.get("label"), 120),
-                         "odds": odds, "status": st, "auto": bool(l.get("auto"))})
+                         "odds": odds, "status": st, "auto": bool(l.get("auto")),
+                         "p": (round(float(l["p"]), 4) if isinstance(l.get("p"), (int, float)) and not isinstance(l.get("p"), bool) and 0 < l["p"] < 1 else None)})
     stake = _num(t.get("stake") or 0, 0, 10_000_000, "Vklad")
     return {"id": _txt(t.get("id"), 40) or secrets.token_hex(6), "created": _txt(t.get("created"), 30),
             "placed": bool(t.get("placed")), "stake": round(stake, 2), "legs": out_legs}
@@ -1521,6 +1526,134 @@ def save_wallet(items):
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump(items, f, ensure_ascii=False, indent=1)
     os.replace(tmp, WALLET_PATH)
+
+
+# ------------------------------------------------ pohyb kurzů, export, záloha ----
+_OH_LOCK = threading.Lock()
+
+
+def record_odds(matches, date_iso):
+    """Zapamatuje si první kurz, který jsme u zápasu viděli, a ke každému trhu přidá `move` (změna od té doby)."""
+    try:
+        with _OH_LOCK:
+            try:
+                with open(ODDS_HIST_PATH, encoding="utf-8") as f:
+                    hist = json.load(f)
+            except (OSError, ValueError):
+                hist = {}
+            if not isinstance(hist, dict):
+                hist = {}
+            cutoff = (datetime.now().date() - timedelta(days=4)).isoformat()
+            n0 = len(hist)
+            hist = {k: v for k, v in hist.items() if isinstance(v, dict) and k[:10] >= cutoff}
+            changed = len(hist) != n0
+            for m in matches:
+                first = hist.setdefault(f"{date_iso}|{m['league']}|{m['home']}|{m['away']}", {})
+                for x in m.get("markets", []):
+                    if not x.get("odds"):
+                        continue
+                    f0 = first.get(x["key"])
+                    if f0 is None:
+                        first[x["key"]] = x["odds"]
+                        changed = True
+                    elif f0 > 0:
+                        x["move"] = round(x["odds"] / f0 - 1, 3)
+            if changed:
+                os.makedirs(DATA_DIR, exist_ok=True)
+                tmp = ODDS_HIST_PATH + ".tmp"
+                with open(tmp, "w", encoding="utf-8") as f:
+                    json.dump(hist, f)
+                os.replace(tmp, ODDS_HIST_PATH)
+    except Exception:  # noqa - historie kurzů je jen bonus
+        pass
+
+
+def export_dir():
+    d = os.environ.get("SAZKOVY_EXPORT")
+    if not d:
+        docs = os.path.join(os.path.expanduser("~"), "Documents")
+        d = os.path.join(docs if os.path.isdir(docs) else DATA_DIR, "SazkovySkener")
+    os.makedirs(d, exist_ok=True)
+    return d
+
+
+def _csv_cell(v):
+    v = "" if v is None else str(v)
+    if v[:1] in ("=", "+", "-", "@"):      # ochrana proti spuštění vzorce v Excelu
+        v = "'" + v
+    return v
+
+
+def _write_csv(path, header, rows):
+    with open(path, "w", encoding="utf-8-sig", newline="") as f:
+        w = csv.writer(f, delimiter=";")
+        w.writerow(header)
+        for r in rows:
+            w.writerow([_csv_cell(x) if not isinstance(x, (int, float)) else str(x).replace(".", ",") for x in r])
+
+
+def export_csv():
+    d = export_dir()
+    with _TK_LOCK:
+        tks = [ticket_calc(t) for t in load_tickets()]
+        wal = load_wallet()
+    _write_csv(os.path.join(d, "tikety.csv"),
+               ["Datum", "Stav", "Počet sázek", "Celkový kurz", "Vklad Kč", "Vyplaceno Kč", "Zisk Kč"],
+               [[t["created"], t["state"], len(t["legs"]), t["odds_total"], t["stake"], t["payout"], t["profit"]] for t in tks])
+    _write_csv(os.path.join(d, "sazky.csv"),
+               ["Tiket", "Liga", "Datum zápasu", "Zápas", "Sázka", "Kurz", "Stav", "Model pravděpodobnost"],
+               [[t["created"], l["league"], l["date"], f'{l["home"]} – {l["away"]}', l["label"], l["odds"], l["status"], l.get("p")]
+                for t in tks for l in t["legs"]])
+    _write_csv(os.path.join(d, "konto.csv"), ["Datum", "Typ", "Částka Kč"],
+               [[x["date"], "vklad" if x["type"] == "deposit" else "výběr", x["amount"]] for x in wal])
+    return d, ["tikety.csv", "sazky.csv", "konto.csv"]
+
+
+BACKUP_RE = re.compile(r"zaloha-\d{8}-\d{4}(?:-\d+)?\.zip")
+
+
+def make_backup():
+    d = export_dir()
+    name = datetime.now().strftime("zaloha-%Y%m%d-%H%M.zip")
+    n = 1
+    while os.path.exists(os.path.join(d, name)):
+        n += 1
+        name = datetime.now().strftime("zaloha-%Y%m%d-%H%M") + f"-{n}.zip"
+    with _TK_LOCK, zipfile.ZipFile(os.path.join(d, name), "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr("tickets.json", json.dumps(load_tickets(), ensure_ascii=False))
+        z.writestr("wallet.json", json.dumps(load_wallet(), ensure_ascii=False))
+    return d, name
+
+
+def list_backups():
+    try:
+        return sorted((f for f in os.listdir(export_dir()) if BACKUP_RE.fullmatch(f)), reverse=True)[:20]
+    except OSError:
+        return []
+
+
+def restore_backup(name):
+    if not isinstance(name, str) or not BACKUP_RE.fullmatch(name):
+        raise UpdateError("Neplatný název zálohy.")
+    path = os.path.join(export_dir(), name)
+    if not os.path.isfile(path):
+        raise UpdateError("Záloha neexistuje.")
+    try:
+        with zipfile.ZipFile(path) as z:
+            infos = {i.filename: i for i in z.infolist()}
+            if set(infos) - {"tickets.json", "wallet.json"} or "tickets.json" not in infos or "wallet.json" not in infos:
+                raise UpdateError("Záloha má neočekávaný obsah.")
+            if any(i.file_size > 5_000_000 for i in infos.values()):
+                raise UpdateError("Záloha je příliš velká.")
+            tks = [clean_ticket(t) for t in json.loads(z.read("tickets.json"))][:300]
+            wal = clean_wallet(json.loads(z.read("wallet.json")))
+    except (zipfile.BadZipFile, ValueError, TypeError):
+        raise UpdateError("Zálohu se nepodařilo přečíst.")
+    make_backup()    # pojistka: nejdřív uložit současný stav
+    with _TK_LOCK:
+        save_tickets(tks)
+        save_wallet(wal)
+    return len(tks), len(wal)
 
 
 # ------------------------------------------------- nastavení a aktualizace ----
@@ -2176,10 +2309,11 @@ function candsOf(m){
   return m.markets.filter(x => x.odds === null && x.fair && x.fair <= S.maxo && x.fair >= 1.12 && x.model >= 0.7).sort((a, b) => b.model - a.model)
     .filter(x => (cnt[x.group] = (cnt[x.group] || 0) + 1) <= 2).slice(0, 6);
 }
+function bankVal(){ return S.bank || Math.max(0, Math.floor(balance())); }
 function stakeSub(st){
   if(!st) return 'vklad';
-  if(!S.bank) return 'vklad z banku';
-  const kc = Math.max(10, Math.round(S.bank * st / 100 / 10) * 10);
+  if(!bankVal()) return 'vklad z banku';
+  const kc = Math.max(10, Math.round(bankVal() * st / 100 / 10) * 10);
   return 'vklad, asi ' + kc + ' Kč';
 }
 function allTips(){
@@ -2306,10 +2440,11 @@ function figsHtml(m){
 }
 
 function addBtn(i, key, cls){ return i === undefined || i < 0 ? '' : '<button class="addb' + (cls || '') + '" data-add="' + i + '|' + esc(key) + '" title="Přidat do mého tiketu a doplnit si správný kurz">+ Do tiketu</button>'; }
+function moveTxt(mv){ return mv && Math.abs(mv) >= 0.02 ? (mv > 0 ? ' ▲' : ' ▼') + fx(Math.abs(mv) * 100, 0) + '\u00a0%' : ''; }
 function tipLines(tips, mi){
   return tips.map(t => '<div class="tipc"><span class="ycard' + (t.suspicious ? ' s' : '') + '"></span><div class="tx"><b>' + esc(t.label) + '</b><span>' +
     (t.suspicious ? 'Výhoda vypadá podezřele vysoká, model nejspíš něco neví (sestava, zranění). Ověř to.' : 'Při kurzu ' + fx(t.odds, 2) + ' model čeká výhodu ' + fx(t.ev * 100) + ' %.' + (t.odds_avg && t.odds_avg < t.odds ? ' Je to nejvyšší kurz na trhu, průměr je ' + fx(t.odds_avg, 2) + '.' : '')) +
-    '</span></div><div class="fig"><b>' + fx(t.odds, 2) + '</b><small>kurz</small></div>' +
+    '</span></div><div class="fig"><b>' + fx(t.odds, 2) + '</b><small>kurz' + moveTxt(t.move) + '</small></div>' +
     (t.stake ? '<div class="fig"><b>' + fx(t.stake) + ' %</b><small>' + stakeSub(t.stake) + '</small></div>' : '') + addBtn(mi, t.key) + '</div>').join('');
 }
 function candLines(cs, mi){
@@ -2596,7 +2731,7 @@ function walletHtml(){
     '<h3>Vklad a výběr</h3><div class="tkin"><input class="field" id="walIn" type="text" inputmode="decimal" placeholder="částka" aria-label="Částka v Kč"><b>Kč</b>' +
     '<button class="btn fill" onclick="walMove(\'deposit\')">Vložit na konto</button><button class="btn" onclick="walMove(\'withdraw\')">Vybrat z konta</button></div>' +
     '<p class="note">Je to jen evidence v aplikaci, žádné skutečné peníze se nepohybují. Vsazený tiket stáhne vklad z konta, výhra se připíše po vyhodnocení, vrácená sázka vrátí vklad.</p>' +
-    '<h3>Pohyby na kontě</h3>';
+    guardHtml() + dataHtml() + '<h3>Pohyby na kontě</h3>';
   const led = walLedger();
   h += led.length ? led.map(x => '<div class="cand"><span>' + esc(x.text) + '<br><small class="dim">' + esc(dateCz((x.date || '').slice(0, 16))) + '</small></span><span class="' + (x.amt >= 0 ? 'st-won' : 'st-lost') + '"><b>' + (x.amt >= 0 ? '+' : '−') + kc(Math.abs(x.amt)) + '</b>' +
     (x.tx ? ' <button class="addb" data-wdel="' + esc(x.id) + '" title="Smazat pohyb">' + (DELARM === 'w' + x.id ? 'Opravdu?' : '×') + '</button>' : '') + '</span></div>').join('') : '<p class="lead">Zatím žádné pohyby. Vlož na konto částku, ze které budeš sázet.</p>';
@@ -2609,6 +2744,8 @@ async function tkSave(){
 }
 async function tkRefresh(settle){
   api('/api/wallet').then(w => { if(w.wallet){ WL = w.wallet; drawTkCount(); } });
+  api('/api/settings').then(c => { if(c && c.guard_pct !== undefined) GUARD = {pct: c.guard_pct, day: c.guard_day}; });
+  api('/api/backups').then(c => { if(c && c.backups){ BK = c.backups; } });
   if(TKBUSY) return;
   TKBUSY = true;
   if(settle && S.view === 'tickets') $('#tkMsg') && ($('#tkMsg').textContent = 'Vyhodnocuji…');
@@ -2630,7 +2767,7 @@ function addLeg(i, key, mine){
   if(t.legs.some(l => l.home === m.home && l.away === m.away && l.date === date && l.key === key)){ toast('Tahle sázka už v tiketu je.'); return false; }
   if(t.legs.length >= 30){ toast('Tiket může mít nejvýš 30 sázek.'); return false; }
   const o = mine > 1 ? mine : (x.odds > 1 ? x.odds : null);
-  t.legs.push({div: m.div || '', league: m.league, date, time: m.time, home: m.home, away: m.away, key, label: x.label, odds: o, status: 'open', auto: false});
+  t.legs.push({div: m.div || '', league: m.league, date, time: m.time, home: m.home, away: m.away, key, label: x.label, odds: o, status: 'open', auto: false, p: x.model});
   tkSave(); drawTkCount();
   return true;
 }
@@ -2645,7 +2782,7 @@ function addAll(n){
   tk.legs.forEach(l => { if(addLeg(l.i, l.t.key, 0)) c++; });
   toast('Přidáno ' + c + ' ' + pl(c, 'sázka', 'sázky', 'sázek') + ' do tiketu');
 }
-function selTicket(id){ S.sel = {k: 'k' + id, kind: 'k', id}; DELARM = null; render(); }
+function selTicket(id){ S.sel = {k: 'k' + id, kind: 'k', id}; DELARM = null; PLACE_ARM = false; render(); }
 function tkStats(){
   let staked = 0, back = 0, won = 0, lost = 0, wait = 0;
   TK.filter(t => t.placed).forEach(t => {
@@ -2681,15 +2818,16 @@ function renderTickets(){
     '<div class="box"><b>' + (st.rate === null ? '–' : pct(st.rate)) + '</b><small>úspěšnost (' + st.won + ' z ' + (st.won + st.lost) + ')</small></div>' +
     (st.wait ? '<div class="box"><b>' + kc(st.wait) + '</b><small>čeká na výsledek</small></div>' : '') + '</div>';
   const items = [];
-  h += '<div class="itl" style="margin-top:12px">' + walItem() + '</div>';
+  h += '<div class="itl" style="margin-top:12px">' + walItem() + statsItem() + '</div>';
   if(dr){ h += '<div class="sh">Rozpracovaný</div><div class="itl">' + tkItem(dr) + '</div>'; items.push('k' + dr.id); }
   if(placed.length){ h += '<div class="sh">Vsazené tikety</div><div class="itl">' + placed.map(tkItem).join('') + '</div>'; placed.forEach(t => items.push('k' + t.id)); }
   if(!dr && !placed.length) h += '<div class="empty"><p>Zatím tu nic není. U každé sázky v Tipech a v detailu zápasu je tlačítko „+ Do tiketu“.</p></div>';
-  if(!S.sel || !(items.includes(S.sel.k) || S.sel.k === 'kwallet')){ const f = items[0] || 'kwallet'; S.sel = f ? {k: f, kind: 'k', id: f.slice(1)} : null; }
+  if(!S.sel || !(items.includes(S.sel.k) || S.sel.k === 'kwallet' || S.sel.k === 'kstats')){ const f = items[0] || 'kwallet'; S.sel = f ? {k: f, kind: 'k', id: f.slice(1)} : null; }
   $('#list').innerHTML = h;
   document.querySelectorAll('#list .it').forEach(b => b.classList.toggle('sel', !!S.sel && b.dataset.k === S.sel.k));
   const t = S.sel && TK.find(x => x.id === S.sel.id);
   if(S.sel && S.sel.k === 'kwallet'){ $('#pane').innerHTML = walletHtml(); return; }
+  if(S.sel && S.sel.k === 'kstats'){ $('#pane').innerHTML = statsHtml(); return; }
   $('#pane').innerHTML = t ? (t.placed ? placedHtml(t) : draftHtml(t)) :
     '<div class="pempty"><div class="h2">Můj tiket</div><p>Vyber sázky v Tipech nebo v detailu zápasu (tlačítko „+ Do tiketu“), doplň si u nich kurz od své sázkovky a vklad. Po odehrání zápasů se tiket vyhodnotí sám, kde to jde.</p></div>';
   drawDraftSum();
@@ -2717,6 +2855,7 @@ function drawDraftSum(){
   const bal = balance(), over = t.stake > bal + 0.004;
   const ok = t.legs.length > 0 && !miss && t.stake > 0 && !over;
   $('#sPlace').disabled = !ok; $('#sPlace').style.opacity = ok ? 1 : .5;
+  $('#sNote').style.color = ''; $('#sPlace').textContent = 'Uložit jako vsazený';
   $('#sNote').textContent = miss ? 'Chybí kurz u ' + miss + ' ' + pl(miss, 'sázky', 'sázek', 'sázek') + '.' : (t.stake > 0 ? (over ? 'Na herním kontě máš jen ' + kc(bal) + '. Vlož peníze na konto (tlačítko Konto nahoře).' : 'Zůstatek konta po vsazení: ' + kc(bal - t.stake) + '.') : 'Doplň celkový vklad. Na kontě máš ' + kc(bal) + '.');
 }
 function legAutoHint(l){
@@ -2751,6 +2890,9 @@ async function tkAction(a){
     const c = tkCalc(t);
     if(!c.odds || !(t.stake > 0)) return;
     if(t.stake > balance() + 0.004){ toast('Na kontě je málo peněz.'); return; }
+    const w = guardWarn(t);
+    if(w.length && !PLACE_ARM){ PLACE_ARM = true; $('#sNote').textContent = 'Pozor: ' + w.join('; ') + '. Chceš tiket opravdu vsadit? Klikni na tlačítko ještě jednou.'; $('#sNote').style.color = 'var(--red)'; $('#sPlace').textContent = 'Přesto vsadit'; return; }
+    PLACE_ARM = false;
     t.placed = true; t.created = new Date().toISOString().slice(0, 16);
     await tkSave(); drawTkCount(); S.sel = {k: 'k' + t.id, kind: 'k', id: t.id}; render(); toast('Tiket uložen');
   }
@@ -2758,12 +2900,14 @@ async function tkAction(a){
 $('#pane').addEventListener('input', e => {
   const t = S.sel && TK.find(x => x.id === S.sel.id); if(!t || t.placed) return;
   if(e.target.dataset.odds !== undefined){ const o = num(e.target.value), l = t.legs[+e.target.dataset.odds]; if(l){ l.odds = o > 1 && o <= 1000 ? o : null; e.target.classList.toggle('bad', !l.odds); } }
-  else if(e.target.id === 'sStake'){ const v = num(e.target.value); t.stake = v > 0 && v <= 1e7 ? Math.round(v * 100) / 100 : 0; }
+  else if(e.target.id === 'sStake'){ PLACE_ARM = false; const v = num(e.target.value); t.stake = v > 0 && v <= 1e7 ? Math.round(v * 100) / 100 : 0; }
   else return;
   drawDraftSum();
 });
-$('#pane').addEventListener('change', e => { if(e.target.dataset.odds !== undefined || e.target.id === 'sStake'){ tkSave(); drawTkCount(); } });
+$('#pane').addEventListener('change', e => { if(e.target.id === 'gPct' || e.target.id === 'gDay'){ guardSave(); return; } if(e.target.dataset.odds !== undefined || e.target.id === 'sStake'){ tkSave(); drawTkCount(); } });
 $('#pane').addEventListener('click', e => {
+  const da = e.target.closest('button[data-dact]'); if(da){ dataAction(da.dataset.dact); return; }
+  const rs = e.target.closest('button[data-restore]'); if(rs){ restoreBackup(rs.dataset.restore); return; }
   const wd = e.target.closest('button[data-wdel]'); if(wd){ walDel(wd.dataset.wdel); return; }
   const a = e.target.closest('button[data-add]'); if(a){ addFromBtn(a); return; }
   const aa = e.target.closest('button[data-addall]'); if(aa){ addAll(parseInt(aa.dataset.addall, 10)); return; }
@@ -2777,6 +2921,115 @@ $('#pane').addEventListener('click', e => {
   }
   const ac = e.target.closest('button[data-act]'); if(ac) tkAction(ac.dataset.act);
 });
+
+
+/* ---- statistiky, ochrana banku, data, automatické obnovení */
+let GUARD = {pct: 5, day: 5}, BK = [], PLACE_ARM = false;
+function groupOf(k){
+  if(k.startsWith('yc_')) return 'Žluté karty';
+  if(k.startsWith('co_')) return 'Rohy';
+  if(k.startsWith('fo_')) return 'Fauly';
+  if(/^(over|under|btts|h_o|a_o|h_wtn|a_wtn)/.test(k)) return 'Góly';
+  if(/^(ah_|h_m15|a_m15)/.test(k)) return 'Handicap';
+  return 'Výsledek zápasu';
+}
+function statRows(legs, fn){
+  const g = {};
+  legs.forEach(l => { const k = fn(l), r = g[k] || (g[k] = {n: 0, w: 0, o: 0, y: 0}); r.n++; r.o += l.odds; if(l.status === 'won'){ r.w++; r.y += l.odds - 1; } else r.y -= 1; });
+  return Object.entries(g).sort((a, b) => b[1].n - a[1].n).map(([k, r]) => '<tr><td>' + esc(k) + '</td><td>' + r.n + '</td><td>' + pct(r.w / r.n) + '</td><td>' + fx(r.o / r.n, 2) +
+    '</td><td class="' + (r.y > 0 ? 'pos' : 'neg') + '">' + (r.y > 0 ? '+' : '') + fx(r.y / r.n * 100, 0) + ' %</td></tr>').join('');
+}
+function statTable(title, legs, fn){
+  return '<h3>' + title + '</h3><div class="tw"><table><tr><th></th><th>Sázek</th><th>Vyšlo</th><th>Prům. kurz</th><th>Výnos na sázku</th></tr>' + statRows(legs, fn) + '</table></div>';
+}
+function balanceChart(){
+  const led = walLedger().slice().reverse(); let b = 0; const pts = [0];
+  led.forEach(x => { b += x.amt; pts.push(b); });
+  if(pts.length < 3) return '<p class="lead">Graf konta se objeví, až tam budou aspoň dva pohyby.</p>';
+  const mn = Math.min(...pts), mx = Math.max(...pts), W = 600, H = 150, pad = 8, sp = (mx - mn) || 1;
+  const xy = pts.map((v, i) => (pad + i * (W - 2 * pad) / (pts.length - 1)).toFixed(1) + ',' + (H - pad - (v - mn) / sp * (H - 2 * pad)).toFixed(1)).join(' ');
+  return '<svg viewBox="0 0 ' + W + ' ' + H + '" width="100%" role="img" aria-label="Vývoj zůstatku konta" style="max-height:170px"><polyline points="' + xy + '" fill="none" stroke="var(--yellow)" stroke-width="2.5" stroke-linejoin="round"/></svg>' +
+    '<div class="dim" style="display:flex;justify-content:space-between;font-size:12px"><span>od ' + kc(mn) + '</span><span>nejvíc ' + kc(mx) + '</span></div>';
+}
+function statsHtml(){
+  const placed = TK.filter(t => t.placed), legs = [];
+  placed.forEach(t => t.legs.forEach(l => { if((l.status === 'won' || l.status === 'lost') && l.odds > 1) legs.push(l); }));
+  let h = '<div class="plg">Jak ti sázení jde</div><h2 class="pt">Statistiky</h2>';
+  if(!legs.length) return h + '<p class="lead">Statistiky se objeví po prvních vyhodnocených sázkách na vsazených tiketech.</p>' + '<h3>Vývoj konta</h3>' + balanceChart();
+  const st = tkStats(), roi = st.staked ? st.profit / st.staked : 0, won = legs.filter(l => l.status === 'won').length;
+  h += '<div class="figs"><div class="box big"><b class="' + (st.profit > 0 ? 'pos' : (st.profit < 0 ? 'neg' : '')) + '">' + (st.profit > 0 ? '+' : '') + kc(st.profit) + '</b><small>zisk z vyhodnocených tiketů</small></div>' +
+    '<div class="box"><b class="' + (roi > 0 ? 'pos' : (roi < 0 ? 'neg' : '')) + '">' + (st.staked ? (roi > 0 ? '+' : '') + fx(roi * 100, 1) + ' %' : '–') + '</b><small>výnos z vkladu (ROI)</small></div>' +
+    '<div class="box"><b>' + pct(won / legs.length) + '</b><small>sázek vyšlo (' + won + ' z ' + legs.length + ')</small></div></div>';
+  h += '<h3>Vývoj konta</h3>' + balanceChart();
+  h += statTable('Podle typu sázky', legs, l => groupOf(l.key)) + statTable('Podle soutěže', legs, l => l.league || 'jiné');
+  // kalibrace modelu
+  const cal = legs.filter(l => l.p > 0);
+  h += '<h3>Drží model, co slibuje?</h3>';
+  if(cal.length < 10) h += '<p class="lead">Porovnání potřebuje aspoň 10 vyhodnocených sázek přidaných touto verzí aplikace (zatím ' + cal.length + ').</p>';
+  else{
+    const exp = cal.reduce((a, l) => a + l.p, 0), act = cal.filter(l => l.status === 'won').length;
+    const bins = [[0, .6, 'do 60 %'], [.6, .7, '60 až 70 %'], [.7, .8, '70 až 80 %'], [.8, 1.01, 'nad 80 %']];
+    h += '<p class="lead">Model u těchto sázek čekal <b>' + fx(exp, 1) + '</b> výher, ve skutečnosti jich vyšlo <b>' + act + '</b>. ' +
+      (act < exp - Math.sqrt(exp) ? 'Vychází to hůř, než model čekal. Buď měj větší rezervu u kurzu, nebo mu věř míň.' : (act > exp + Math.sqrt(exp) ? 'Vychází to líp, než model čekal.' : 'To je v mezích běžného kolísání.')) + '</p>' +
+      '<div class="tw"><table><tr><th>Model čekal</th><th>Sázek</th><th>Čekáno</th><th>Vyšlo</th></tr>' + bins.map(([a, b, n]) => {
+        const g = cal.filter(l => l.p >= a && l.p < b); if(!g.length) return '';
+        return '<tr><td>' + n + '</td><td>' + g.length + '</td><td>' + pct(g.reduce((x, l) => x + l.p, 0) / g.length) + '</td><td>' + pct(g.filter(l => l.status === 'won').length / g.length) + '</td></tr>';
+      }).join('') + '</table></div>';
+  }
+  return h + '<p class="note">Čísla jsou z tvých vsazených tiketů. Při malém počtu sázek hodně kolísají, pořádně vypovídají až po desítkách sázek.</p>';
+}
+function statsItem(){
+  return '<button class="it' + isSel('kstats') + '" data-k="kstats"><span class="ycard" style="background:var(--away)"></span><span class="itx"><b>Statistiky</b><span>úspěšnost, zisk, drží model?</span></span></button>';
+}
+function dataHtml(){
+  return '<h3>Data: export a záloha</h3><div class="acts"><button class="btn" data-dact="export">Exportovat do CSV (Excel)</button><button class="btn" data-dact="backup">Zálohovat tikety a konto</button><button class="btn" data-dact="open">Otevřít složku</button></div>' +
+    '<p class="note" id="dMsg">Soubory se ukládají do složky Dokumenty\\SazkovySkener.</p>' +
+    (BK.length ? '<div>' + BK.slice(0, 5).map(n => '<div class="cand"><span>' + esc(n) + '</span><button class="addb" data-restore="' + esc(n) + '">' + (DELARM === 'r' + n ? 'Opravdu obnovit?' : 'Obnovit') + '</button></div>').join('') + '</div>' : '');
+}
+function guardHtml(){
+  return '<h3>Ochrana banku</h3><p class="note" style="margin-top:0">Před vsazením tě aplikace upozorní, když vsadíš víc než tohle.</p><div class="tkin">' +
+    '<span>Víc než</span><input class="field" style="width:64px;font-size:15px" id="gPct" type="text" inputmode="decimal" value="' + GUARD.pct + '" aria-label="Nejvyšší vklad v procentech konta"><span>% konta na jeden tiket, nebo víc než</span>' +
+    '<input class="field" style="width:64px;font-size:15px" id="gDay" type="text" inputmode="decimal" value="' + GUARD.day + '" aria-label="Nejvíc tiketů za den"><span>tiketů za den</span></div>';
+}
+async function dataAction(a){
+  const msg = t => { const e = $('#dMsg'); if(e) e.textContent = t; };
+  if(a === 'export'){ const r = await api('/api/export', {}); msg(r.error || 'Uloženo do ' + r.dir + ': ' + r.files.join(', ')); }
+  else if(a === 'backup'){ const r = await api('/api/backup', {}); if(r.error) msg(r.error); else { BK = r.backups; render(); msg('Záloha uložena: ' + r.name); } }
+  else if(a === 'open'){ const r = await api('/api/openfolder', {}); msg(r.error || 'Složka: ' + r.dir); }
+}
+async function restoreBackup(n){
+  if(DELARM !== 'r' + n){ DELARM = 'r' + n; render(); return; }
+  DELARM = null;
+  const r = await api('/api/restore', {name: n});
+  if(r.error){ toast(r.error); render(); return; }
+  await tkRefresh(false); toast('Obnoveno: ' + r.tickets + ' tiketů, ' + r.wallet + ' pohybů konta');
+}
+async function guardSave(){
+  const p = num($('#gPct').value), d = num($('#gDay').value);
+  if(!(p >= 0 && p <= 100 && d >= 0 && d <= 100)){ toast('Zadej čísla od 0 do 100.'); return; }
+  GUARD = {pct: p, day: d};
+  await api('/api/settings', {guard_pct: p, guard_day: d});
+}
+function guardWarn(t){
+  const w = [], bal = balance(), today = new Date().toISOString().slice(0, 10);
+  if(GUARD.pct > 0 && bal > 0 && t.stake > bal * GUARD.pct / 100) w.push('vsazená částka je ' + fx(t.stake / bal * 100, 0) + ' % konta (tvůj limit je ' + GUARD.pct + ' %)');
+  const n = TK.filter(x => x.placed && (x.created || '').slice(0, 10) === today).length;
+  if(GUARD.day > 0 && n >= GUARD.day) w.push('dnes už máš ' + n + ' ' + pl(n, 'tiket', 'tikety', 'tiketů') + ' (tvůj limit je ' + GUARD.day + ')');
+  return w;
+}
+let AUTOBUSY = false;
+async function autoRefresh(){
+  if(AUTOBUSY || !DATA || DATA.error || !$('#date').value || $('#date').value !== iso(new Date())) return;
+  AUTOBUSY = true;
+  const prev = allTips().length;
+  const d = await api('/api/tips?date=' + encodeURIComponent($('#date').value));
+  AUTOBUSY = false;
+  if(!d || d.error || !d.matches || d.matches.length !== DATA.matches.length) return;
+  DATA = d; const now = allTips().length;
+  if(S.view !== 'tickets') render();
+  if(now > prev){ toast('Nové tipy: ' + (now - prev)); document.title = '(' + now + ') Sázkový skener'; }
+}
+setInterval(autoRefresh, 20 * 60 * 1000);
 
 /* ---- události */
 $('#tabs').addEventListener('click', e => { const b = e.target.closest('button'); if(!b) return; S.tab = b.dataset.tab; S.sel = null; render(); });
@@ -2906,7 +3159,13 @@ class Handler(BaseHTTPRequestHandler):
                 "update_url": str(load_config().get("update_url", "")).strip() or DEFAULT_UPDATE_URL,
                 "note": os.environ.get("SAZKOVY_NOTE", ""),
                 "can_update": getattr(self.server, "on_reload", None) is not None,
+                "guard_pct": load_config().get("guard_pct", 5),
+                "guard_day": load_config().get("guard_day", 5),
             })
+        elif url.path == "/api/backups":
+            if not self._allowed(True):
+                return
+            self._json(200, {"backups": list_backups(), "dir": export_dir()})
         else:
             self._send(404, "Not found", "text/plain")
 
@@ -2941,8 +3200,31 @@ class Handler(BaseHTTPRequestHandler):
                     if not re.fullmatch(r"[A-Za-z0-9_-]{8,80}", k):
                         raise UpdateError("Klíč má neplatný tvar.")
                     cfg["odds_api_key"] = k
+                for k, lo, hi in (("guard_pct", 0, 100), ("guard_day", 0, 100)):
+                    if k in body:
+                        try:
+                            v = float(body[k])
+                        except (TypeError, ValueError):
+                            raise UpdateError("Neplatná hodnota ochrany banku.")
+                        if not math.isfinite(v) or not lo <= v <= hi:
+                            raise UpdateError("Hodnota ochrany banku je mimo rozsah.")
+                        cfg[k] = int(v) if v == int(v) else round(v, 1)
                 save_config(cfg)
                 self._json(200, {"ok": True})
+            elif path == "/api/export":
+                d, files = export_csv()
+                self._json(200, {"dir": d, "files": files})
+            elif path == "/api/backup":
+                d, name = make_backup()
+                self._json(200, {"dir": d, "name": name, "backups": list_backups()})
+            elif path == "/api/restore":
+                nt, nw = restore_backup(body.get("name"))
+                self._json(200, {"tickets": nt, "wallet": nw})
+            elif path == "/api/openfolder":
+                d = export_dir()
+                if hasattr(os, "startfile"):
+                    os.startfile(d)  # noqa - jen Windows
+                self._json(200, {"dir": d})
             elif path == "/api/wallet":
                 try:
                     items = clean_wallet(body.get("wallet"))
