@@ -30,6 +30,7 @@ Primeira Liga, belgická, turecká, skotská a řecká liga, Liga mistrů, Evrop
 - Export a záloha: tikety, sázky a konto do CSV pro Excel a záloha do zipu, ze které jde obnovit (složka Dokumenty\SazkovySkener). Před obnovením se uloží současný stav.
 - Automatické obnovení tipů každých 20 minut u dnešního dne, nové tipy oznámí.
 - Vklad u tipů se počítá ze zůstatku herního konta, když není zadaný bank.
+- Nastavení (filtr kurzů, bank, motiv) se ukládá do config.json, takže zůstane i po restartu. Dřív se ukládalo v prohlížeči a při každém spuštění se ztrácelo, protože se mění adresa okna.
 - Vzhled: černé pozadí, vlevo seznam (Tipy / Všechny zápasy), vpravo detail vybrané sázky nebo zápasu. Nahoře tři styly: Bezpečné (kurz do 1,50), Vyváženě (do 2,20) a Bez limitu; v „Upřesnit“ minimální výhoda a tiket. Tip = žlutá karta, pruh pravděpodobností: tyrkysová = domácí, šedá = remíza, oranžová = hosté. Pouze pro počítač (bez mobilního zobrazení).
 
 ## Poprvé (sestavení .exe)

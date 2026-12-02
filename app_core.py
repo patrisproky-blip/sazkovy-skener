@@ -36,7 +36,7 @@ from datetime import datetime, date, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 BASE = "https://www.football-data.co.uk"
-APP_VERSION = "2.4.0"
+APP_VERSION = "2.5.0"
 DATA_DIR = os.environ.get("SAZKOVY_DATA") or os.path.dirname(os.path.abspath(__file__))
 CACHE_DIR = os.path.join(DATA_DIR, "cache")
 CONFIG_PATH = os.path.join(DATA_DIR, "config.json")
@@ -1491,12 +1491,32 @@ def settle_tickets(items, today=None, loader=None):
     return changed
 
 
-def tickets_payload(settle=False):
+def tickets_payload(settle=False, today=None, loader=None):
     with _TK_LOCK:
         items = load_tickets()
-        if settle and settle_tickets(items):
-            save_tickets(items)
-        return [ticket_calc(t) for t in items]
+    if settle:
+        if settle_tickets(items, today=today, loader=loader):        # síť běží mimo zámek
+            sig = lambda l: (l["key"], l["home"], l["away"], l["date"])
+            with _TK_LOCK:
+                cur = load_tickets()       # mezitím mohl uživatel tikety upravit, slučujeme do aktuálního stavu
+                done = {t["id"]: t for t in items if t["placed"]}
+                changed = False
+                for t in cur:
+                    src = done.get(t["id"])
+                    if not (src and t["placed"]):
+                        continue
+                    for l in t["legs"]:
+                        if l["status"] != "open":
+                            continue
+                        for sl in src["legs"]:
+                            if sig(sl) == sig(l) and sl["status"] != "open" and sl["auto"]:
+                                l["status"], l["auto"] = sl["status"], True
+                                changed = True
+                                break
+                if changed:
+                    save_tickets(cur)
+                items = cur
+    return [ticket_calc(t) for t in items]
 
 
 def clean_wallet(raw):
@@ -2185,7 +2205,12 @@ try{
   if(typeof p.tgt === 'number') S.tgt = p.tgt;
   if(typeof p.bank === 'number') S.bank = p.bank;
 }catch(e){}
-function savePrefs(){ try{ localStorage.setItem('prefs', JSON.stringify({maxo: S.maxo, minev: S.minev, tgt: S.tgt, bank: S.bank})); }catch(e){} }
+function uiState(){ return {maxo: S.maxo, minev: S.minev, tgt: S.tgt, bank: S.bank, theme: document.documentElement.getAttribute('data-theme') || 'dark'}; }
+let UITIMER = null;
+function savePrefs(){
+  try{ localStorage.setItem('prefs', JSON.stringify(uiState())); }catch(e){}
+  clearTimeout(UITIMER); UITIMER = setTimeout(() => api('/api/settings', {ui: uiState()}), 400);
+}
 
 async function api(path, body){
   const opt = {headers: {'X-Token': TOKEN}};
@@ -2200,6 +2225,7 @@ function toggleTheme(){
   const next = cur === 'dark' ? 'light' : 'dark';
   document.documentElement.setAttribute('data-theme', next);
   try{ localStorage.setItem('theme', next); }catch(e){}
+  savePrefs();
 }
 function showUpd(html){ const u = $('#upd'); u.hidden = !html; u.innerHTML = html || ''; }
 function toggleSettings(){ const s = $('#settings'); s.hidden = !s.hidden; if(!s.hidden) pollBacktest(); }
@@ -2665,6 +2691,7 @@ function render(){
 
 /* ---- můj tiket */
 let TK = [], WL = [], TKBUSY = false, DELARM = null;
+const nowIso = () => { const d = new Date(), p = n => String(n).padStart(2, '0'); return iso(d) + 'T' + p(d.getHours()) + ':' + p(d.getMinutes()); };
 const newId = () => Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4);
 const num = v => parseFloat(String(v).replace(',', '.').replace(/\s/g, ''));
 const kc = x => (x === null || x === undefined || isNaN(x)) ? '–' : fx(x, Math.abs(x - Math.round(x)) < 0.005 ? 0 : 2) + ' Kč';
@@ -2705,7 +2732,7 @@ async function walMove(type){
   const inp = $('#walIn'), v = num(inp.value);
   if(!(v >= 0.01 && v <= 1e7)){ toast('Zadej částku v Kč.'); return; }
   if(type === 'withdraw' && v > balance() + 0.004){ toast('Na kontě je jen ' + kc(balance()) + '.'); return; }
-  WL.push({id: newId(), type, amount: Math.round(v * 100) / 100, date: new Date().toISOString().slice(0, 16), note: ''});
+  WL.push({id: newId(), type, amount: Math.round(v * 100) / 100, date: nowIso(), note: ''});
   await walSave(); drawTkCount(); render(); toast(type === 'deposit' ? 'Vloženo ' + kc(v) : 'Vybráno ' + kc(v));
 }
 function walDel(id){
@@ -2754,7 +2781,7 @@ async function tkRefresh(settle){
   if(!r.tickets) return;
   const d = draftTk();
   TK = r.tickets;
-  if(d && !TK.some(t => t.id === d.id)) TK.unshift(d);   // nezahodit rozpracovaný tiket
+  if(d){ const i = TK.findIndex(t => t.id === d.id); if(i >= 0) TK[i] = d; else TK.unshift(d); }   // rozpracovaný tiket nepřepisovat
   drawTkCount();
   if(S.view === 'tickets') render();
 }
@@ -2762,7 +2789,7 @@ function addLeg(i, key, mine){
   const m = DATA && DATA.matches[i]; if(!m) return;
   const x = m.markets.find(y => y.key === key); if(!x) return;
   let t = draftTk();
-  if(!t){ t = {id: newId(), created: new Date().toISOString().slice(0, 16), placed: false, stake: 0, legs: []}; TK.unshift(t); }
+  if(!t){ t = {id: newId(), created: nowIso(), placed: false, stake: 0, legs: []}; TK.unshift(t); }
   const date = m.date || DATA.date;
   if(t.legs.some(l => l.home === m.home && l.away === m.away && l.date === date && l.key === key)){ toast('Tahle sázka už v tiketu je.'); return false; }
   if(t.legs.length >= 30){ toast('Tiket může mít nejvýš 30 sázek.'); return false; }
@@ -2893,7 +2920,7 @@ async function tkAction(a){
     const w = guardWarn(t);
     if(w.length && !PLACE_ARM){ PLACE_ARM = true; $('#sNote').textContent = 'Pozor: ' + w.join('; ') + '. Chceš tiket opravdu vsadit? Klikni na tlačítko ještě jednou.'; $('#sNote').style.color = 'var(--red)'; $('#sPlace').textContent = 'Přesto vsadit'; return; }
     PLACE_ARM = false;
-    t.placed = true; t.created = new Date().toISOString().slice(0, 16);
+    t.placed = true; t.created = nowIso();
     await tkSave(); drawTkCount(); S.sel = {k: 'k' + t.id, kind: 'k', id: t.id}; render(); toast('Tiket uložen');
   }
 }
@@ -3011,7 +3038,7 @@ async function guardSave(){
   await api('/api/settings', {guard_pct: p, guard_day: d});
 }
 function guardWarn(t){
-  const w = [], bal = balance(), today = new Date().toISOString().slice(0, 10);
+  const w = [], bal = balance(), today = iso(new Date());
   if(GUARD.pct > 0 && bal > 0 && t.stake > bal * GUARD.pct / 100) w.push('vsazená částka je ' + fx(t.stake / bal * 100, 0) + ' % konta (tvůj limit je ' + GUARD.pct + ' %)');
   const n = TK.filter(x => x.placed && (x.created || '').slice(0, 10) === today).length;
   if(GUARD.day > 0 && n >= GUARD.day) w.push('dnes už máš ' + n + ' ' + pl(n, 'tiket', 'tikety', 'tiketů') + ' (tvůj limit je ' + GUARD.day + ')');
@@ -3058,9 +3085,15 @@ $('#pane').addEventListener('click', e => {
 
 async function initApp(){
   $('#date').value = iso(new Date());
+  CFG = await api('/api/settings');
+  const u = CFG.ui || {};     // trvalé nastavení je na serveru, protože adresa okna se při každém spuštění mění
+  if(typeof u.maxo === 'number') S.maxo = normMax(u.maxo);
+  if(typeof u.minev === 'number') S.minev = u.minev;
+  if(typeof u.tgt === 'number') S.tgt = u.tgt;
+  if(typeof u.bank === 'number') S.bank = u.bank;
+  if(u.theme) document.documentElement.setAttribute('data-theme', u.theme);
   load();
   tkRefresh(true);
-  CFG = await api('/api/settings');
   if(CFG.error) return;
   applyCfg();
   if(CFG.note) showUpd(esc(CFG.note));
@@ -3159,6 +3192,7 @@ class Handler(BaseHTTPRequestHandler):
                 "update_url": str(load_config().get("update_url", "")).strip() or DEFAULT_UPDATE_URL,
                 "note": os.environ.get("SAZKOVY_NOTE", ""),
                 "can_update": getattr(self.server, "on_reload", None) is not None,
+                "ui": load_config().get("ui", {}) if isinstance(load_config().get("ui", {}), dict) else {},
                 "guard_pct": load_config().get("guard_pct", 5),
                 "guard_day": load_config().get("guard_day", 5),
             })
@@ -3200,6 +3234,15 @@ class Handler(BaseHTTPRequestHandler):
                     if not re.fullmatch(r"[A-Za-z0-9_-]{8,80}", k):
                         raise UpdateError("Klíč má neplatný tvar.")
                     cfg["odds_api_key"] = k
+                if isinstance(body.get("ui"), dict):
+                    ui = {}
+                    for k, lo, hi in (("maxo", 0, 1000), ("minev", 0, 1), ("tgt", 0, 1000), ("bank", 0, 1e8)):
+                        v = body["ui"].get(k)
+                        if isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) and lo <= v <= hi:
+                            ui[k] = v
+                    if body["ui"].get("theme") in ("dark", "light"):
+                        ui["theme"] = body["ui"]["theme"]
+                    cfg["ui"] = ui
                 for k, lo, hi in (("guard_pct", 0, 100), ("guard_day", 0, 100)):
                     if k in body:
                         try:

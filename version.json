@@ -1,6 +1,6 @@
 {
-  "version": "2.4.0",
+  "version": "2.5.0",
   "url": "https://raw.githubusercontent.com/patrisproky-blip/sazkovy-skener/main/app_core.py",
-  "sha256": "b568851682a0427a2cdc6b238212b7c114264c3126b0da8b45a1ffd4ce592505",
-  "notes": "Statistiky, ochrana banku, pohyb kurzů, export CSV, záloha, automatické obnovení"
+  "sha256": "0fc7ebe9649b080782e52bb464c18cc59aa84ea2f6c9dba93e68f56a8d6295ca",
+  "notes": "Trvalé nastavení a motiv, spolehlivější vyhodnocování tiketů, místní čas"
 }
