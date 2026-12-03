@@ -36,7 +36,7 @@ from datetime import datetime, date, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 BASE = "https://www.football-data.co.uk"
-APP_VERSION = "2.6.0"
+APP_VERSION = "2.7.0"
 DATA_DIR = os.environ.get("SAZKOVY_DATA") or os.path.dirname(os.path.abspath(__file__))
 CACHE_DIR = os.path.join(DATA_DIR, "cache")
 CONFIG_PATH = os.path.join(DATA_DIR, "config.json")
@@ -1445,7 +1445,9 @@ def clean_ticket(t):
                          "p": (round(float(l["p"]), 4) if isinstance(l.get("p"), (int, float)) and not isinstance(l.get("p"), bool) and 0 < l["p"] < 1 else None)})
     stake = _num(t.get("stake") or 0, 0, 10_000_000, "Vklad")
     return {"id": _txt(t.get("id"), 40) or secrets.token_hex(6), "created": _txt(t.get("created"), 30),
-            "placed": bool(t.get("placed")), "stake": round(stake, 2), "legs": out_legs}
+            "placed": bool(t.get("placed")), "stake": round(stake, 2), "legs": out_legs,
+            "note": _txt(t.get("note"), 200),
+            "cashout": (round(_num(t["cashout"], 0, 10_000_000, "Výběr předem"), 2) if t.get("cashout") not in (None, "") else None)}
 
 
 def ticket_calc(t):
@@ -1457,6 +1459,8 @@ def ticket_calc(t):
     odds = round(odds, 3) if live and all(l["odds"] for l in live) else None
     if not t["placed"]:
         state = "draft"
+    elif t.get("cashout") is not None:
+        state = "cashout"
     elif any(l["status"] == "lost" for l in t["legs"]):
         state = "lost"
     elif any(l["status"] == "open" for l in t["legs"]):
@@ -1465,7 +1469,7 @@ def ticket_calc(t):
         state = "void"
     else:
         state = "won"
-    payout = {"won": (t["stake"] * odds if odds else 0), "void": t["stake"], "lost": 0}.get(state)
+    payout = {"won": (t["stake"] * odds if odds else 0), "void": t["stake"], "lost": 0, "cashout": t.get("cashout")}.get(state)
     return {**t, "odds_total": odds, "state": state,
             "payout": round(payout, 2) if payout is not None else None,
             "profit": round(payout - t["stake"], 2) if payout is not None else None}
@@ -2120,6 +2124,9 @@ HTML = r"""<!doctype html>
   .lstat{display:flex;gap:6px;flex-wrap:wrap;grid-column:1/-1}
   .lstat .addb.w:hover{border-color:var(--ok);color:var(--ok)} .lstat .addb.l:hover{border-color:var(--red);color:var(--red)}
   .badge{display:inline-block;border:1px solid currentColor;border-radius:999px;padding:1px 10px;font-size:13px;font-weight:600}
+  .st-cashout{color:var(--yellow)}
+  .tkf{display:flex;gap:8px;margin:10px 0}.tkf .field{flex:1;min-width:0;font-size:14px}
+  textarea.field{width:100%;resize:vertical;font:inherit}
   .st-won{color:var(--ok)} .st-lost{color:var(--red)} .st-open,.st-draft{color:var(--yellow)} .st-void{color:var(--mut)}
   .box.big b{font-size:24px} .box .pos{color:var(--ok)} .box .neg{color:var(--red)}
   .tkin{display:flex;align-items:center;gap:8px}
@@ -2744,7 +2751,7 @@ const nowIso = () => { const d = new Date(), p = n => String(n).padStart(2, '0')
 const newId = () => Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4);
 const num = v => parseFloat(String(v).replace(',', '.').replace(/\s/g, ''));
 const kc = x => (x === null || x === undefined || isNaN(x)) ? '–' : fx(x, Math.abs(x - Math.round(x)) < 0.005 ? 0 : 2) + ' Kč';
-const STATE_TXT = {draft: 'rozpracovaný', open: 'čeká se', won: 'vyšel', lost: 'nevyšel', void: 'vrácený'};
+const STATE_TXT = {draft: 'rozpracovaný', open: 'čeká se', won: 'vyšel', lost: 'nevyšel', void: 'vrácený', cashout: 'výběr předem'};
 const LEG_TXT = {open: 'čeká se', won: 'vyšla', lost: 'nevyšla', void: 'vrácena'};
 function toast(t){ const e = $('#toast'); e.textContent = t; e.classList.add('on'); clearTimeout(toast.t); toast.t = setTimeout(() => e.classList.remove('on'), 2200); }
 function tkCalc(t){
@@ -2753,10 +2760,11 @@ function tkCalc(t){
   const odds = full ? live.reduce((a, l) => a * l.odds, 1) : null;
   let state;
   if(!t.placed) state = 'draft';
+  else if(t.cashout !== null && t.cashout !== undefined) state = 'cashout';
   else if(t.legs.some(l => l.status === 'lost')) state = 'lost';
   else if(t.legs.some(l => l.status === 'open')) state = 'open';
   else state = live.length ? 'won' : 'void';
-  const payout = state === 'won' ? (odds ? t.stake * odds : 0) : state === 'void' ? t.stake : state === 'lost' ? 0 : null;
+  const payout = state === 'cashout' ? t.cashout : state === 'won' ? (odds ? t.stake * odds : 0) : state === 'void' ? t.stake : state === 'lost' ? 0 : null;
   return {odds, state, payout, profit: payout === null ? null : payout - t.stake};
 }
 const draftTk = () => TK.find(t => !t.placed);
@@ -2796,6 +2804,7 @@ function walLedger(){
     e.push({date: t.created, text: 'Vsazen tiket (' + nm + ')', amt: -t.stake});
     const end = t.legs.map(l => l.date).filter(Boolean).sort().pop() || t.created;
     if(c.state === 'won') e.push({date: end + 'T23:59', text: 'Výhra tiketu (' + nm + ')', amt: c.payout});
+    if(c.state === 'cashout') e.push({date: end + 'T23:59', text: 'Předčasný výběr tiketu (' + nm + ')', amt: c.payout});
     if(c.state === 'void') e.push({date: end + 'T23:59', text: 'Vrácený tiket (' + nm + ')', amt: t.stake});
   });
   return e.sort((a, b) => (b.date || '').localeCompare(a.date || ''));
@@ -2866,6 +2875,7 @@ function tkStats(){
   TK.filter(t => t.placed).forEach(t => {
     const c = tkCalc(t);
     if(c.state === 'won' || c.state === 'lost'){ staked += t.stake; back += c.payout; c.state === 'won' ? won++ : lost++; }
+    else if(c.state === 'cashout'){ staked += t.stake; back += c.payout; }
     else if(c.state === 'open') wait += t.stake;
   });
   return {staked, back, profit: back - staked, won, lost, wait, rate: won + lost ? won / (won + lost) : null};
@@ -2885,6 +2895,21 @@ function tkItem(t){
     '</b><span>' + esc(first) + '</span><span>' + esc(dateCz(t.created)) + '</span></span>' + right + '</button>';
 }
 function dateCz(iso){ return iso && iso.length >= 10 ? Number(iso.slice(8, 10)) + '. ' + Number(iso.slice(5, 7)) + '. ' + (iso.length >= 16 ? iso.slice(11, 16) : '') : ''; }
+let TF = {q: '', st: ''};
+function tkMatch(t){
+  const c = tkCalc(t);
+  if(TF.st && c.state !== TF.st) return false;
+  const q = TF.q.trim().toLowerCase(); if(!q) return true;
+  return (t.note || '').toLowerCase().includes(q) || t.legs.some(l => (l.home + ' ' + l.away + ' ' + l.league + ' ' + l.label).toLowerCase().includes(q));
+}
+function tkListHtml(){
+  const dr = draftTk(), all = TK.filter(t => t.placed).sort((a, b) => (b.created || '').localeCompare(a.created || '')), placed = all.filter(tkMatch);
+  let h = '';
+  if(dr) h += '<div class="sh">Rozpracovaný</div><div class="itl">' + tkItem(dr) + '</div>';
+  if(placed.length) h += '<div class="sh">Vsazené tikety' + (placed.length !== all.length ? ' (' + placed.length + ' z ' + all.length + ')' : '') + '</div><div class="itl">' + placed.map(tkItem).join('') + '</div>';
+  else if(all.length) h += '<div class="empty"><p>Žádný tiket nevyhovuje filtru.</p></div>';
+  return h;
+}
 function renderTickets(){
   $('#tabs').innerHTML = ''; S.tab = 'all';
   $('#pane').style.display = ''; $('#side').style.display = '';
@@ -2897,8 +2922,11 @@ function renderTickets(){
     (st.wait ? '<div class="box"><b>' + kc(st.wait) + '</b><small>čeká na výsledek</small></div>' : '') + '</div>';
   const items = [];
   h += '<div class="itl" style="margin-top:12px">' + walItem() + statsItem() + '</div>';
-  if(dr){ h += '<div class="sh">Rozpracovaný</div><div class="itl">' + tkItem(dr) + '</div>'; items.push('k' + dr.id); }
-  if(placed.length){ h += '<div class="sh">Vsazené tikety</div><div class="itl">' + placed.map(tkItem).join('') + '</div>'; placed.forEach(t => items.push('k' + t.id)); }
+  if(dr) items.push('k' + dr.id);
+  placed.forEach(t => items.push('k' + t.id));
+  if(placed.length) h += '<div class="tkf"><input class="field" id="tkQ" type="search" placeholder="Hledat tým, ligu, poznámku" aria-label="Hledat v tiketech" value="' + esc(TF.q) + '"><select class="field" id="tkS" aria-label="Stav tiketu" style="flex:0 0 120px">' +
+    [['', 'Všechny'], ['open', 'Čeká se'], ['won', 'Vyšly'], ['lost', 'Nevyšly'], ['cashout', 'Vybrané']].map(([v, n]) => '<option value="' + v + '"' + (TF.st === v ? ' selected' : '') + '>' + n + '</option>').join('') + '</select></div>';
+  h += '<div id="tkItems">' + tkListHtml() + '</div>';
   if(!dr && !placed.length) h += '<div class="empty"><p>Zatím tu nic není. U každé sázky v Tipech a v detailu zápasu je tlačítko „+ Do tiketu“.</p></div>';
   if(!S.sel || !(items.includes(S.sel.k) || S.sel.k === 'kwallet' || S.sel.k === 'kstats')){ const f = items[0] || 'kwallet'; S.sel = f ? {k: f, kind: 'k', id: f.slice(1)} : null; }
   $('#list').innerHTML = h;
@@ -2921,7 +2949,7 @@ function draftHtml(t){
   h += '<div class="figs" style="margin-top:14px"><div class="box big"><b id="sOdds">–</b><small>celkový kurz</small></div>' +
     '<div class="box"><div class="tkin"><input class="field" id="sStake" type="text" inputmode="decimal" placeholder="0" aria-label="Celkový vklad" value="' + (t.stake ? String(t.stake).replace('.', ',') : '') + '"><b>Kč</b></div><small>celkový vklad</small></div>' +
     '<div class="box big"><b id="sWin">–</b><small>možná výhra</small></div></div>' +
-    '<p class="note" id="sNote"></p>' +
+    '<p class="note" id="sNote"></p>' + noteHtml(t) +
     '<div class="acts" style="margin-top:12px"><button class="btn fill" id="sPlace" data-act="place">Uložit jako vsazený</button><button class="btn" data-act="del">Smazat tiket</button></div>';
   return h;
 }
@@ -2940,6 +2968,7 @@ function legAutoHint(l){
   return l.status !== 'open' ? (l.auto ? 'vyhodnoceno automaticky z výsledku zápasu' : 'označeno ručně') :
     (l.div ? 'vyhodnotí se samo po zápase, nebo ji označ ručně' : 'u této soutěže nemáme výsledky, označ sázku ručně');
 }
+function noteHtml(t){ return '<h3>Poznámka</h3><textarea class="field" id="tkNote" rows="2" maxlength="200" placeholder="Proč jsi to vsadil, na co si dát pozor…">' + esc(t.note || '') + '</textarea>'; }
 function placedHtml(t){
   const c = tkCalc(t);
   let h = '<div class="plg">Vsazený tiket, ' + esc(dateCz(t.created)) + '</div><h2 class="pt">Tiket <span class="badge st-' + c.state + '">' + STATE_TXT[c.state] + '</span></h2>';
@@ -2952,6 +2981,9 @@ function placedHtml(t){
     '<div class="lstat"><span class="note" style="margin:0 6px 0 0">' + legAutoHint(l) + '</span>' +
     (l.status === 'open' ? '<button class="addb w" data-ls="' + j + ':won">Vyšla</button><button class="addb l" data-ls="' + j + ':lost">Nevyšla</button><button class="addb" data-ls="' + j + ':void">Vrácena</button>'
       : '<button class="addb" data-ls="' + j + ':open">Vrátit na „čeká se“</button>') + '</div></div>').join('');
+  if(c.state === 'open') h += '<h3>Předčasný výběr</h3><div class="tkin"><input class="field" id="coIn" type="text" inputmode="decimal" placeholder="částka" aria-label="Částka předčasného výběru"><b>Kč</b><button class="btn" data-act="cashout">Uzavřít za tuto částku</button></div><p class="note">Když ti sázkovka nabídla výplatu ještě před koncem zápasů a ty jsi ji vzal, zadej ji tady. Částka se připíše na konto.</p>';
+  if(c.state === 'cashout') h += '<div class="acts" style="margin-top:12px"><button class="btn" data-act="uncash">Zrušit předčasný výběr</button></div>';
+  h += noteHtml(t);
   h += '<div class="acts" style="margin-top:14px"><button class="btn fill" data-act="settle">Vyhodnotit teď</button><button class="btn" data-act="del">' + (DELARM === t.id ? 'Opravdu smazat? Vklad se vrátí na konto' : 'Smazat tiket') + '</button></div>';
   h += '<p class="note">Fotbalové ligy se vyhodnocují samy, jakmile zdroj dat zveřejní výsledek (často až následující den). Poháry a hokej označ ručně.</p>';
   return h;
@@ -2959,6 +2991,12 @@ function placedHtml(t){
 async function tkAction(a){
   const t = S.sel && TK.find(x => x.id === S.sel.id); if(!t) return;
   if(a === 'settle'){ await tkRefresh(true); toast('Vyhodnoceno'); return; }
+  if(a === 'cashout'){
+    const v = num($('#coIn').value);
+    if(!(v >= 0 && v <= 1e7) || $('#coIn').value.trim() === ''){ toast('Zadej částku v Kč.'); return; }
+    t.cashout = Math.round(v * 100) / 100; await tkSave(); drawTkCount(); render(); toast('Tiket uzavřen, na konto přibylo ' + kc(t.cashout)); return;
+  }
+  if(a === 'uncash'){ t.cashout = null; await tkSave(); drawTkCount(); render(); return; }
   if(a === 'del'){
     if(t.placed && DELARM !== t.id){ DELARM = t.id; render(); return; }
     TK = TK.filter(x => x.id !== t.id); DELARM = null; S.sel = null;
@@ -2975,14 +3013,23 @@ async function tkAction(a){
     await tkSave(); drawTkCount(); S.sel = {k: 'k' + t.id, kind: 'k', id: t.id}; render(); toast('Tiket uložen');
   }
 }
+function tkFilterUpdate(){
+  const el = $('#tkItems'); if(!el) return;
+  el.innerHTML = tkListHtml();
+  document.querySelectorAll('#list .it').forEach(b => b.classList.toggle('sel', !!S.sel && b.dataset.k === S.sel.k));
+}
+$('#list').addEventListener('input', e => { if(e.target.id === 'tkQ'){ TF.q = e.target.value; tkFilterUpdate(); } });
+$('#list').addEventListener('change', e => { if(e.target.id === 'tkS'){ TF.st = e.target.value; tkFilterUpdate(); } });
 $('#pane').addEventListener('input', e => {
-  const t = S.sel && TK.find(x => x.id === S.sel.id); if(!t || t.placed) return;
+  const t = S.sel && TK.find(x => x.id === S.sel.id); if(!t) return;
+  if(e.target.id !== 'tkNote' && t.placed) return;
   if(e.target.dataset.odds !== undefined){ const o = num(e.target.value), l = t.legs[+e.target.dataset.odds]; if(l){ l.odds = o > 1 && o <= 1000 ? o : null; l.edited = true; e.target.classList.toggle('bad', !l.odds); } }
+  else if(e.target.id === 'tkNote'){ t.note = e.target.value.slice(0, 200); }
   else if(e.target.id === 'sStake'){ PLACE_ARM = false; const v = num(e.target.value); t.stake = v > 0 && v <= 1e7 ? Math.round(v * 100) / 100 : 0; }
   else return;
   drawDraftSum();
 });
-$('#pane').addEventListener('change', e => { if(e.target.id === 'gPct' || e.target.id === 'gDay'){ guardSave(); return; } if(e.target.dataset.odds !== undefined || e.target.id === 'sStake'){ tkSave(); drawTkCount(); } });
+$('#pane').addEventListener('change', e => { if(e.target.id === 'gPct' || e.target.id === 'gDay'){ guardSave(); return; } if(e.target.dataset.odds !== undefined || e.target.id === 'sStake' || e.target.id === 'tkNote'){ tkSave(); drawTkCount(); } });
 $('#pane').addEventListener('click', e => {
   const da = e.target.closest('button[data-dact]'); if(da){ dataAction(da.dataset.dact); return; }
   const rs = e.target.closest('button[data-restore]'); if(rs){ restoreBackup(rs.dataset.restore); return; }

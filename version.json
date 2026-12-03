@@ -1,6 +1,6 @@
 {
-  "version": "2.6.0",
+  "version": "2.7.0",
   "url": "https://raw.githubusercontent.com/patrisproky-blip/sazkovy-skener/main/app_core.py",
-  "sha256": "2451271fe7b224564db4c0585790d2e1cea0df358d68d3f4eb52d7a91885372a",
-  "notes": "Kurzy tvé sázkovky: učení z tiketů a volba sázkovky"
+  "sha256": "f97c66cd3e285a763ac2b82f374f12b4bee88ff7242dbc6e70d0868bcf140194",
+  "notes": "Poznámky k tiketům, předčasný výběr, hledání a filtr tiketů"
 }
