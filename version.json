@@ -1,6 +1,6 @@
 {
-  "version": "2.7.0",
+  "version": "2.7.1",
   "url": "https://raw.githubusercontent.com/patrisproky-blip/sazkovy-skener/main/app_core.py",
-  "sha256": "f97c66cd3e285a763ac2b82f374f12b4bee88ff7242dbc6e70d0868bcf140194",
-  "notes": "Poznámky k tiketům, předčasný výběr, hledání a filtr tiketů"
+  "sha256": "172b31253429c45c7ee73b1ba5065bee9d354b1db8501842429651841aa52ba6",
+  "notes": "U vyhodnocených sázek je vidět skutečný počet (rohy, karty, fauly, góly)"
 }

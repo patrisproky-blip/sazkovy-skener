@@ -36,7 +36,7 @@ from datetime import datetime, date, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 BASE = "https://www.football-data.co.uk"
-APP_VERSION = "2.7.0"
+APP_VERSION = "2.7.1"
 DATA_DIR = os.environ.get("SAZKOVY_DATA") or os.path.dirname(os.path.abspath(__file__))
 CACHE_DIR = os.path.join(DATA_DIR, "cache")
 CONFIG_PATH = os.path.join(DATA_DIR, "config.json")
@@ -1408,6 +1408,24 @@ def leg_result(key, m):
     return None
 
 
+def leg_actual(key, m):
+    """Skutečný počet, o který se sázka opírala, např. „rohů: 11 (6:5)“ nebo „skóre 2:1“."""
+    try:
+        hg, ag = int(m["hg"]), int(m["ag"])
+    except (KeyError, TypeError, ValueError):
+        return ""
+    mo = re.fullmatch(r"(yc|co|fo)_(?:over|under)\d+(?:\.\d+)?", key)
+    if mo:
+        a, b = {"yc": ("hy", "ay"), "co": ("hc", "ac"), "fo": ("hf", "af")}[mo.group(1)]
+        if m.get(a) is None or m.get(b) is None:
+            return f"skóre {hg}:{ag}"
+        name = {"yc": "žlutých karet", "co": "rohů", "fo": "faulů"}[mo.group(1)]
+        return f"{name}: {m[a] + m[b]} ({m[a]}:{m[b]})"
+    if re.fullmatch(r"(over|under)\d\d", key):
+        return f"gólů: {hg + ag} ({hg}:{ag})"
+    return f"skóre {hg}:{ag}"
+
+
 def _txt(v, n):
     return str(v if v is not None else "").strip()[:n]
 
@@ -1439,7 +1457,7 @@ def clean_ticket(t):
                          "date": _txt(l.get("date"), 10), "time": _txt(l.get("time"), 6),
                          "home": _txt(l.get("home"), 80), "away": _txt(l.get("away"), 80),
                          "key": _txt(l.get("key"), 40), "label": _txt(l.get("label"), 120),
-                         "odds": odds, "status": st, "auto": bool(l.get("auto")),
+                         "odds": odds, "status": st, "auto": bool(l.get("auto")), "actual": _txt(l.get("actual"), 60),
                          "odds0": (round(_num(l["odds0"], 1.01, 1000, "Kurz"), 3) if l.get("odds0") not in (None, "") else None),
                          "edited": bool(l.get("edited")),
                          "p": (round(float(l["p"]), 4) if isinstance(l.get("p"), (int, float)) and not isinstance(l.get("p"), bool) and 0 < l["p"] < 1 else None)})
@@ -1501,7 +1519,7 @@ def settle_tickets(items, today=None, loader=None):
         if not t["placed"]:
             continue
         for l in t["legs"]:
-            if l["status"] != "open" or not l["div"] or not l["key"]:
+            if not l["div"] or not l["key"] or (l["status"] != "open" and not (l["auto"] and not l.get("actual"))):
                 continue
             try:
                 d = datetime.strptime(l["date"], "%Y-%m-%d").date()
@@ -1518,7 +1536,9 @@ def settle_tickets(items, today=None, loader=None):
                 if m["date"] == d and m["home"] == l["home"] and m["away"] == l["away"]:
                     r = leg_result(l["key"], m)
                     if r:
-                        l["status"], l["auto"] = r, True
+                        if l["status"] == "open":
+                            l["status"], l["auto"] = r, True
+                        l["actual"] = leg_actual(l["key"], m)
                         changed += 1
                     break
     return changed
@@ -1539,13 +1559,16 @@ def tickets_payload(settle=False, today=None, loader=None):
                     if not (src and t["placed"]):
                         continue
                     for l in t["legs"]:
-                        if l["status"] != "open":
-                            continue
                         for sl in src["legs"]:
-                            if sig(sl) == sig(l) and sl["status"] != "open" and sl["auto"]:
+                            if sig(sl) != sig(l) or not sl["auto"]:
+                                continue
+                            if l["status"] == "open" and sl["status"] != "open":
                                 l["status"], l["auto"] = sl["status"], True
                                 changed = True
-                                break
+                            if sl.get("actual") and not l.get("actual") and l["auto"]:
+                                l["actual"] = sl["actual"]
+                                changed = True
+                            break
                 if changed:
                     save_tickets(cur)
                 items = cur
@@ -1654,8 +1677,8 @@ def export_csv():
                ["Datum", "Stav", "Počet sázek", "Celkový kurz", "Vklad Kč", "Vyplaceno Kč", "Zisk Kč"],
                [[t["created"], t["state"], len(t["legs"]), t["odds_total"], t["stake"], t["payout"], t["profit"]] for t in tks])
     _write_csv(os.path.join(d, "sazky.csv"),
-               ["Tiket", "Liga", "Datum zápasu", "Zápas", "Sázka", "Kurz", "Stav", "Model pravděpodobnost"],
-               [[t["created"], l["league"], l["date"], f'{l["home"]} – {l["away"]}', l["label"], l["odds"], l["status"], l.get("p")]
+               ["Tiket", "Liga", "Datum zápasu", "Zápas", "Sázka", "Kurz", "Stav", "Model pravděpodobnost", "Skutečnost"],
+               [[t["created"], l["league"], l["date"], f'{l["home"]} – {l["away"]}', l["label"], l["odds"], l["status"], l.get("p"), l.get("actual")]
                 for t in tks for l in t["legs"]])
     _write_csv(os.path.join(d, "konto.csv"), ["Datum", "Typ", "Částka Kč"],
                [[x["date"], "vklad" if x["type"] == "deposit" else "výběr", x["amount"]] for x in wal])
@@ -2117,6 +2140,7 @@ HTML = r"""<!doctype html>
   .leg{display:grid;grid-template-columns:1fr auto auto;gap:10px;align-items:center;padding:10px 0;border-bottom:1px solid var(--line)}
   .leg .tx b{display:block}
   .leg .tx span{display:block;color:var(--mut);font-size:13px}
+  .leg .tx span.act{color:var(--txt)} .leg .tx span.act b{display:inline;color:var(--yellow)}
   .leg .tx span.badge{display:inline-block;color:inherit;margin-left:8px;vertical-align:2px}
   .leg input.oddin{width:84px;text-align:right}
   .leg input.bad{border-color:var(--red)}
@@ -2976,7 +3000,7 @@ function placedHtml(t){
     '<div class="box"><b>' + kc(t.stake) + '</b><small>vsazeno</small></div>' +
     (c.state === 'open' ? '<div class="box"><b>' + (c.odds ? kc(t.stake * c.odds) : '–') + '</b><small>možná výhra</small></div>'
       : '<div class="box"><b class="' + (c.profit > 0 ? 'pos' : (c.profit < 0 ? 'neg' : '')) + '">' + (c.profit > 0 ? '+' : '') + kc(c.profit) + '</b><small>' + (c.profit >= 0 ? 'zisk' : 'ztráta') + ', vyplaceno ' + kc(c.payout) + '</small></div>') + '</div>';
-  h += '<h3>Sázky na tiketu</h3>' + t.legs.map((l, j) => '<div class="leg ' + l.status + '"><div class="tx"><b>' + esc(l.label) + ' <span class="badge st-' + l.status + '" style="font-size:12px">' + LEG_TXT[l.status] + '</span></b><span>' + legMatch(l) + '</span></div>' +
+  h += '<h3>Sázky na tiketu</h3>' + t.legs.map((l, j) => '<div class="leg ' + l.status + '"><div class="tx"><b>' + esc(l.label) + ' <span class="badge st-' + l.status + '" style="font-size:12px">' + LEG_TXT[l.status] + '</span></b><span>' + legMatch(l) + '</span>' + (l.actual ? '<span class="act">Skutečnost: <b>' + esc(l.actual) + '</b></span>' : '') + '</div>' +
     '<div class="fig"><b>' + fx(l.odds, 2) + '</b><small>kurz</small></div><span></span>' +
     '<div class="lstat"><span class="note" style="margin:0 6px 0 0">' + legAutoHint(l) + '</span>' +
     (l.status === 'open' ? '<button class="addb w" data-ls="' + j + ':won">Vyšla</button><button class="addb l" data-ls="' + j + ':lost">Nevyšla</button><button class="addb" data-ls="' + j + ':void">Vrácena</button>'
