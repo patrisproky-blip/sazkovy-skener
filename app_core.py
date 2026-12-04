@@ -36,7 +36,7 @@ from datetime import datetime, date, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 BASE = "https://www.football-data.co.uk"
-APP_VERSION = "2.7.1"
+APP_VERSION = "2.8.0"
 DATA_DIR = os.environ.get("SAZKOVY_DATA") or os.path.dirname(os.path.abspath(__file__))
 CACHE_DIR = os.path.join(DATA_DIR, "cache")
 CONFIG_PATH = os.path.join(DATA_DIR, "config.json")
@@ -291,13 +291,33 @@ def rate_model(matches, today, fh, fa):
             t["opp"] += m["_w"] * opp
     own_f = {k: ((t["own"] + SHRINK_K * avg_team) / (t["w"] + SHRINK_K)) / avg_team for k, t in acc.items()}
     opp_f = {k: ((t["opp"] + SHRINK_K * avg_team) / (t["w"] + SHRINK_K)) / avg_team for k, t in acc.items()}
-    return {"avg_h": avg_h, "avg_a": avg_a, "for": own_f, "against": opp_f}
+    # Rozptyl počtů je větší než u Poissonova rozdělení (rozhodčí, průběh zápasu). Odhadneme ho z chyb modelu.
+    num = den = 0.0
+    for m in rows:
+        mu = avg_h * own_f[m["home"]] * opp_f[m["away"]] + avg_a * own_f[m["away"]] * opp_f[m["home"]]
+        if mu > 0:
+            num += m["_w"] * (m[fh] + m[fa] - mu) ** 2
+            den += m["_w"] * mu
+    disp = min(2.0, max(1.0, num / den)) if den > 0 else 1.0
+    return {"avg_h": avg_h, "avg_a": avg_a, "for": own_f, "against": opp_f, "disp": disp}
 
 
 def poisson_over(mean, line):
     """P(X > line) pro Poissonovo rozdělení (line je např. 3.5)."""
     k = int(line)
     cdf = sum(poisson(i, mean) for i in range(k + 1))
+    return max(0.0, min(1.0, 1 - cdf))
+
+
+def count_over(mean, line, disp=1.0):
+    """P(X > line). Při větším rozptylu (disp > 1) záporné binomické rozdělení, jinak Poisson."""
+    if disp <= 1.02 or mean <= 0:
+        return poisson_over(mean, line)
+    r = mean / (disp - 1)
+    p = r / (r + mean)
+    cdf = 0.0
+    for k in range(int(line) + 1):
+        cdf += math.exp(math.lgamma(k + r) - math.lgamma(r) - math.lgamma(k + 1) + r * math.log(p) + k * math.log(1 - p))
     return max(0.0, min(1.0, 1 - cdf))
 
 
@@ -314,7 +334,7 @@ def count_markets(model, home, away):
                 + rm["avg_a"] * rm["for"][away] * rm["against"][home])
         means[key] = mean
         for line in lines:
-            po = poisson_over(mean, line)
+            po = count_over(mean, line, rm.get("disp", 1.0))
             out.append((f"{tag}_over{line}", f"{name}: Over {line}", name, po))
             out.append((f"{tag}_under{line}", f"{name}: Under {line}", name, 1 - po))
     return out, means

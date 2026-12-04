@@ -1,6 +1,6 @@
 {
-  "version": "2.7.1",
+  "version": "2.8.0",
   "url": "https://raw.githubusercontent.com/patrisproky-blip/sazkovy-skener/main/app_core.py",
-  "sha256": "172b31253429c45c7ee73b1ba5065bee9d354b1db8501842429651841aa52ba6",
-  "notes": "U vyhodnocených sázek je vidět skutečný počet (rohy, karty, fauly, góly)"
+  "sha256": "a89808cec3ca2259e57c8442c2e934d6906a42f0852e9884a9f0706b263d99ef",
+  "notes": "Přesnější odhad rohů, karet a faulů (reálný rozptyl počtů)"
 }
